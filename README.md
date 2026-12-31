@@ -175,7 +175,7 @@ docker compose -f docker-compose.deploy.yml up -d --pull always
 
 #### GitHub Actions 自动发布
 
-- PR 按改动范围运行检查。推送到 `master`、`main` 或推送 `v1.2.3` 这样的版本标签时，[Docker 工作流](https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml)先运行完整 CI，再启动隔离的 AMD64 容器检查健康状态和管理页面。通过后发布 `linux/amd64` 和 `linux/arm64` 镜像。
+- PR 按改动范围运行检查。推送到 `master`、`main` 或推送 `v1.2.3` 这样的版本标签时，[Docker 工作流](https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml)先运行完整 CI，再在原生 AMD64 环境中构建镜像。容器健康检查和管理页面检查通过后，仅发布 `linux/amd64` 镜像。
 - 默认发布到 `ghcr.io/<仓库所有者>/<仓库名>`，使用内置 `GITHUB_TOKEN`。每次发布包含 `sha-<短提交号>` 和分支名或版本标签。只有默认分支更新 `latest`。首次发布后如需匿名拉取，请将 GitHub Packages 中的镜像可见性设为 Public。
 - 手动发布时，在 Actions 中选择 Docker，选中主分支并点击 Run workflow。单独运行 CI 仅执行检查。
 - 同步到 Docker Hub 时，在仓库的 Actions 变量中设置 `DOCKERHUB_REPO`（如 `用户名/aistudio-api`），在 Actions Secrets 中设置 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`。不设置该变量即可只发布到 GHCR。

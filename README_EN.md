@@ -175,7 +175,7 @@ Open **`http://localhost:8080`** in your browser to access the Web Console.
 
 #### Publishing with GitHub Actions
 
-- Pull requests run checks based on changed paths. Pushes to `master`, `main` and version tags such as `v1.2.3` trigger the [Docker workflow](https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml). It runs the full CI suite and checks container health and the admin page on AMD64 with external networking disabled before publishing `linux/amd64` and `linux/arm64` images.
+- Pull requests run checks based on changed paths. Pushes to `master`, `main` and version tags such as `v1.2.3` trigger the [Docker workflow](https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml). It runs the full CI suite, builds on a native AMD64 runner and checks container health and the admin page with external networking disabled. It publishes only the `linux/amd64` image.
 - The workflow publishes to `ghcr.io/<owner>/<repository>` using the built-in `GITHUB_TOKEN`. Each release includes `sha-<short-commit>` and the branch or version tag. Only the default branch updates `latest`. For anonymous pulls, make the package public in GitHub Packages after its first release.
 - To publish manually, select Docker under Actions, choose the default branch and click Run workflow. Running CI separately only runs checks.
 - To also publish to Docker Hub, set the Actions repository variable `DOCKERHUB_REPO` (e.g. `username/aistudio-api`) and the Actions secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Leave the variable unset for GHCR only.
