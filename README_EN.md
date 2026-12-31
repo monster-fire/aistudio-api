@@ -184,14 +184,14 @@ Open **`http://localhost:8080`** in your browser to access the Web Console.
 
 ## Obtaining & Importing Account Credentials (Cookies)
 
-This service does not store your Google account password. It uses standard web session credentials with automated periodic Cookie rotation.
+This service does not store your Google account password. It uses standard web session credentials with automated periodic Cookie rotation. Rotation can extend a live Google session, but it cannot sign in again with an expired Cookie or bypass Google's additional verification.
 
 ### Step 1: Obtain Google AI Studio Cookies
 
 1. Visit and log in to [Google AI Studio](https://aistudio.google.com/) in your browser, ensuring you can reach the chat workspace;
 2. Install the free **Cookie-Editor** browser extension (available on Chrome Web Store, Edge Add-ons, or Firefox Add-ons);
 3. On the `aistudio.google.com` tab, click the Cookie-Editor extension icon;
-4. Click **Export** in the bottom-right and select **Export as JSON** (or Export as Header); the data is automatically copied to your clipboard.
+4. Click **Export** in the bottom-right and select **Export as JSON** (or Export as Header). Confirm the export contains `SID`, `SAPISID`, `__Secure-1PSIDTS`, `SIDCC`, and, when available, rolling renewal cookies such as `LSID` / `__Host-1PLSID`;
 
 ### Step 2: Import into Web Console
 
@@ -200,6 +200,8 @@ This service does not store your Google account password. It uses standard web s
 3. Click **"+ Import Credentials"** in the top right;
 4. Paste your clipboard data into the input box and click **Confirm Import**;
 5. The service will automatically test connectivity and probe any multi-login sub-accounts (`u/0`, `u/1`...) to register them for load balancing.
+
+If the console reports missing rolling-renewal credentials or an expired Google session, sign in to AI Studio again in the browser and import a fresh Cookie export. The refresh button only calls Google's `RotateCookies` endpoint and cannot restore a session that has already been signed out.
 
 ---
 
@@ -250,7 +252,7 @@ The progress panel on `/logs` shows only active requests. It shows the first req
 
 Expand a request to see each attempt's duration and error category, the finish reason, image input, tool calls and source counts. Use the request ID to find related history. Generation and delivery have separate states. A completed send or replay means the server finished sending the response. It cannot confirm that the client read it.
 
-The six history filters cover all calls, successes, HTTP 429 rate limits, errors, timeouts and requests with retries. Choose all time, the last 15 minutes, the last hour, today (from local midnight in the browser), or the last 24 hours. The summary covers all matching records across pages. With auto-refresh enabled, the visible page updates history every 10 seconds.
+Call history defaults to the last 24 hours. Choose all time, today, yesterday, the last 15 minutes, hour, 24 hours, 7, 14 or 30 days, this month, last month, or a custom date range. Records are retained for up to six calendar months and older entries are removed on startup, query or write. Custom dates use the browser's local timezone and include the full end date. Six status filters cover all calls, successes, HTTP 429 rate limits, errors, timeouts and requests with retries. The summary covers all matching records across pages. With auto-refresh enabled, the visible page updates history every 10 seconds.
 
 First-packet and wait times turn yellow at 30 seconds, orange at 60 seconds and red above 180 seconds. These colors leave request timeouts unchanged. Expand a history row to see recorded stage durations and percentages. Older rows show only the measurements available. You can copy the request ID and stored error message (up to 500 characters). Email masking applies only to displayed and copied call history. The browser remembers your preference. Stored records and other pages remain unchanged.
 
@@ -412,7 +414,7 @@ if response.function_calls:
 
 The service includes a built-in static Web Console served at `http://localhost:8080`:
 
-- **Dashboard**: Real-time view of service health, per-model request stats, success rates, and rate-limit cooldown status.
+- **Dashboard**: Real-time service health plus request, token and per-model call statistics for the same selectable time ranges as call history. Account status and expanded account quota details remain live.
 - **Accounts**: Import Cookie credentials (single text or bundle files), auto-probe multiple accounts, organize groups and one-click presets, switch the active account, or reset rate limits.
 - **Call Logs (`/logs`)** support combined time, status, model, account and keyword filters. Expand a row for stage timings, token usage, retries and HTTP 429 cooldown details. Clearing history deletes all records across filters.
 - **Runtime logs (`/runtime-logs`)** show application and Uvicorn events at the configured log level. The visible page fetches new entries every two seconds. Pause updates, filter by level, search modules or messages, and copy the results. Each process keeps its latest 1,000 entries in memory until restart. Common credentials are masked and raw request dumps are excluded. Use `docker logs` for container history.

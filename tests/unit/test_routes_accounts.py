@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -110,6 +111,94 @@ async def test_api_accounts_active_endpoint():
         assert "no-store" in resp.headers.get("Cache-Control", "")
         data = resp.json()
         assert data["id"] == "acc_1"
+
+
+@pytest.mark.asyncio
+async def test_manual_cookie_rotation_reports_missing_renewal_seed(
+    setup_mock_account_service, monkeypatch
+):
+    """Manual rotation explains when the imported Cookie cannot be renewed."""
+    setup_mock_account_service.rotate_account_cookies = AsyncMock(
+        return_value={"ok": False, "status": 0, "skipped": "missing_seed"}
+    )
+    monkeypatch.setattr(runtime_state, "client", MagicMock(session=None))
+    monkeypatch.setattr(runtime_state, "rotator", None)
+
+    async with _client() as client:
+        response = await client.post("/api/accounts/acc_1/rotate-cookies")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert body["skipped"] == "missing_seed"
+    assert "缺少 Google 滚动续期凭据" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_manual_rotation_does_not_clear_expired_session_without_live_probe(
+    setup_mock_account_service, monkeypatch, caplog
+):
+    setup_mock_account_service.rotate_account_cookies = AsyncMock(
+        return_value={
+            "ok": True,
+            "status": 200,
+            "updated": [],
+            "cookies": {"SID": "signed-out-cookie"},
+        }
+    )
+    rotator = MagicMock()
+    rotator.get_account_stats.return_value = SimpleNamespace(session_expired=True)
+    monkeypatch.setattr(runtime_state, "client", MagicMock(session=None))
+    monkeypatch.setattr(runtime_state, "rotator", rotator)
+    probe = AsyncMock(return_value=(False, "signed_out"))
+    monkeypatch.setattr(
+        "aistudio_api.api.routes_accounts.probe_aistudio_session", probe
+    )
+
+    async with _client() as client:
+        response = await client.post("/api/accounts/acc_1/rotate-cookies")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert body["status"] == 401
+    assert "登录态已失效" in body["message"]
+    assert "手动 Cookie 续期结果" in caplog.text
+    assert "probe=signed_out" in caplog.text
+    assert "signed-out-cookie" not in caplog.text
+    rotator.clear_cooldown.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_manual_rotation_clears_isolation_after_live_session_probe(
+    setup_mock_account_service, monkeypatch
+):
+    setup_mock_account_service.rotate_account_cookies = AsyncMock(
+        return_value={
+            "ok": True,
+            "status": 200,
+            "updated": [],
+            "cookies": {"SID": "live-cookie"},
+        }
+    )
+    rotator = MagicMock()
+    rotator.get_account_stats.return_value = SimpleNamespace(session_expired=True)
+    monkeypatch.setattr(runtime_state, "client", MagicMock(session=None))
+    monkeypatch.setattr(runtime_state, "rotator", rotator)
+    probe = AsyncMock(return_value=(True, "ok"))
+    monkeypatch.setattr(
+        "aistudio_api.api.routes_accounts.probe_aistudio_session", probe
+    )
+
+    async with _client() as client:
+        response = await client.post("/api/accounts/acc_1/rotate-cookies")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert "探活正常" in body["message"]
+    probe.assert_awaited_once_with({"SID": "live-cookie"})
+    rotator.clear_cooldown.assert_called_once_with("acc_1")
 
 
 async def _prepare_account_handoff(tmp_path, monkeypatch, *, with_backup=True):

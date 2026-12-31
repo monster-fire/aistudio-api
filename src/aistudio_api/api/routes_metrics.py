@@ -190,8 +190,9 @@ async def list_call_records(
     account_id: str | None = None,
     search: str | None = None,
     since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
 ) -> dict[str, object]:
-    """按状态、模型、账号、关键字及带时区的起始时间筛选调用记录。"""
+    """按状态、模型、账号、关键字和带时区的时间范围筛选调用记录。"""
     from aistudio_api.application.call_history import call_history_store
 
     return call_history_store.query(
@@ -202,6 +203,7 @@ async def list_call_records(
         account_id=account_id,
         search=search,
         since=since,
+        until=until,
     )
 
 

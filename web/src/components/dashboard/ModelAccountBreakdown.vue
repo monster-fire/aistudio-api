@@ -19,7 +19,7 @@ defineProps<{
     <div class="flex items-center justify-between text-xs font-semibold text-gray-700">
       <span class="flex items-center gap-1.5 font-sans">
         <Users class="w-3.5 h-3.5 text-brand-600" />
-        <span>各账号调用明细</span>
+        <span>各账号今日明细（配额状态实时）</span>
       </span>
     </div>
 

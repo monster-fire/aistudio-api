@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Clock3, Eye, EyeOff, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
+import { Eye, EyeOff, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import type { CallRecordsAccountOption } from '@/types/system.ts'
 import { maskEmail } from '@/utils/format.ts'
-import type { CallRecordStatusFilter, CallRecordTimeRange } from './useCallRecords.ts'
+import CallLogsTimeRangePicker from './CallLogsTimeRangePicker.vue'
+import type { CallRecordTimeFilter } from './callRecordTimeRange.ts'
+import type { CallRecordStatusFilter } from './useCallRecords.ts'
 
 const props = defineProps<{
   statusFilter: CallRecordStatusFilter
-  timeRange: CallRecordTimeRange
+  timeFilter: CallRecordTimeFilter
   maskEmails: boolean
   modelFilter: string
   accountFilter: string
@@ -23,7 +25,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:statusFilter': [val: CallRecordStatusFilter]
-  'update:timeRange': [val: CallRecordTimeRange]
+  'update:timeFilter': [val: CallRecordTimeFilter]
   'update:maskEmails': [val: boolean]
   'update:modelFilter': [val: string]
   'update:accountFilter': [val: string]
@@ -42,13 +44,6 @@ const statusOptions: Array<{ key: CallRecordStatusFilter; label: string }> = [
   { key: 'retried', label: '发生重试' },
 ]
 
-const timeOptions: Array<{ key: CallRecordTimeRange; label: string }> = [
-  { key: 'all', label: '全部时间' },
-  { key: '15m', label: '最近 15 分钟' },
-  { key: '1h', label: '最近 1 小时' },
-  { key: 'today', label: '今天' },
-  { key: '24h', label: '最近 24 小时' },
-]
 const editingSearch = ref(false)
 
 function accountLabel(account: CallRecordsAccountOption) {
@@ -139,23 +134,10 @@ function accountLabel(account: CallRecordsAccountOption) {
     </div>
 
     <div class="grid grid-cols-2 gap-2 md:grid-cols-[9rem_1fr_1fr_1.5fr] md:gap-3">
-      <div class="relative min-w-0">
-        <Clock3 class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-cyan-300" />
-        <select
-          aria-label="时间范围"
-          :value="timeRange"
-          class="filter-field pl-7"
-          @change="emit('update:timeRange', ($event.target as HTMLSelectElement).value as CallRecordTimeRange)"
-        >
-          <option
-            v-for="opt in timeOptions"
-            :key="opt.key"
-            :value="opt.key"
-          >
-            {{ opt.label }}
-          </option>
-        </select>
-      </div>
+      <CallLogsTimeRangePicker
+        :model-value="timeFilter"
+        @update:model-value="emit('update:timeFilter', $event)"
+      />
       <select
         aria-label="模型"
         :value="modelFilter"
@@ -210,9 +192,4 @@ function accountLabel(account: CallRecordsAccountOption) {
 </template>
 
 <style scoped>
-@reference "../../assets/main.css";
-
-.filter-field {
-  @apply h-9 w-full min-w-0 rounded-lg border border-gray-200 bg-slate-950/30 pr-2 text-xs text-gray-800 transition-colors focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/15 focus:outline-none;
-}
 </style>

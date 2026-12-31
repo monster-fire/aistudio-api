@@ -99,6 +99,7 @@ export const accountsApi = {
     updated: string[]
     skipped?: string | null
     error?: string | null
+    message?: string
   }> {
     return request(`/api/accounts/${encodeURIComponent(id)}/rotate-cookies`, {
       method: 'POST',

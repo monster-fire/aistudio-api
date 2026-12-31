@@ -1,6 +1,8 @@
 """Call history uses one filtered set for summary and pages, and one clock per row."""
 
-from datetime import UTC, datetime
+import json
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import httpx
@@ -23,15 +25,16 @@ def history(monkeypatch):
 
 async def test_history_filters_before_summary_and_pagination(history, monkeypatch):
     monkeypatch.setattr(settings, "web_password", "test-admin")
-    for i, stamp in enumerate(
-        [
-            "2026-01-01T23:59:59.999+08:00",
-            "2026-01-02T00:00:00+08:00",
-            "2026-01-01T16:15:00Z",
-            "2026-01-01T16:30:00Z",
-            "not-a-timestamp",
-        ]
-    ):
+    zone = timezone(timedelta(hours=8))
+    today = datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+    stamps = [
+        (today - timedelta(milliseconds=1)).isoformat(),
+        today.isoformat(),
+        (today + timedelta(minutes=15)).isoformat(),
+        (today + timedelta(minutes=30)).isoformat(),
+        "not-a-timestamp",
+    ]
+    for i, stamp in enumerate(stamps):
         record = history.record(
             endpoint="generateContent",
             model="demo",
@@ -46,22 +49,24 @@ async def test_history_filters_before_summary_and_pagination(history, monkeypatc
         ("generateContent", "another", "sample"),
         ("generateContent", "demo", "else"),
     ]:
-        row = history.record(
+        history.record(
             endpoint=endpoint, model=model, account_id=account, duration_ms=90_000
         )
-        row.timestamp = "2026-01-01T16:00:00Z"
     url = "/api/call-records"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         assert (await client.get(url)).status_code == 401
         client.headers["Authorization"] = "Bearer test-admin"
-        for invalid in ("bad", "2026-01-01T16:00:00"):
-            assert (await client.get(url, params={"since": invalid})).status_code == 400
+        for parameter in ("since", "until"):
+            for invalid in ("bad", "2026-01-01T16:00:00"):
+                assert (
+                    await client.get(url, params={parameter: invalid})
+                ).status_code == 400
         response = await client.get(
             url,
             params={
-                "since": "2026-01-01T16:00:00.000Z",
+                "since": today.astimezone(UTC).isoformat(),
                 "status": "slow",
                 "model": "models/demo",
                 "account_id": "sample",
@@ -76,9 +81,46 @@ async def test_history_filters_before_summary_and_pagination(history, monkeypatc
         assert body["summary"]["success"] == 2
         assert body["summary"]["total_tokens"] == 30
         assert body["summary"]["avg_duration_ms"] == 60_000
+        model = body["model_summaries"]["demo"]
+        assert model["requests"] == model["success"] == 2
+        assert model["total_tokens"] == 30
+        assert model["last_used"] == stamps[2]
         assert len(body["items"]) == 1
-        assert body["items"][0]["timestamp"] == "2026-01-02T00:00:00+08:00"
+        assert body["items"][0]["timestamp"] == today.isoformat()
         assert (await client.get(url)).json()["total"] == 8
+
+
+async def test_history_until_is_exclusive_and_respects_timezone(history, monkeypatch):
+    monkeypatch.setattr(settings, "web_password", "test-admin")
+    zone = timezone(timedelta(hours=8))
+    end = (datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+           + timedelta(days=1))
+    start = end - timedelta(days=1)
+    stamps = [
+        start.isoformat(),
+        (end - timedelta(milliseconds=1)).isoformat(),
+        end.isoformat(),
+        (end + timedelta(milliseconds=1)).isoformat(),
+    ]
+    for stamp in stamps:
+        history.record(endpoint="generateContent", model="demo").timestamp = stamp
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        client.headers["Authorization"] = "Bearer test-admin"
+        response = await client.get(
+            "/api/call-records",
+            params={
+                "since": start.astimezone(UTC).isoformat(),
+                "until": end.astimezone(UTC).isoformat(),
+            },
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 2
+    assert [item["timestamp"] for item in body["items"]] == stamps[1::-1]
 
 
 def test_timeout_is_current_result_not_any_prior_attempt(history):
@@ -107,6 +149,43 @@ def test_timeout_is_current_result_not_any_prior_attempt(history):
     assert history.query(status="retried")["total"] == 1
 
 
+def test_call_history_retention_uses_six_calendar_months():
+    cutoff = call_history._retention_cutoff(datetime(2026, 8, 31, 12, 30, tzinfo=UTC))
+    assert cutoff == datetime(2026, 2, 28, 12, 30, tzinfo=UTC)
+    exact = CallRecord.from_dict({"id": "exact", "timestamp": cutoff.isoformat()})
+    old = CallRecord.from_dict(
+        {"id": "old", "timestamp": (cutoff - timedelta(microseconds=1)).isoformat()}
+    )
+    assert not exact.expired_before(cutoff)
+    assert old.expired_before(cutoff)
+
+
+def test_loading_call_history_prunes_old_records_and_compacts_file(
+    tmp_path: Path, monkeypatch
+):
+    path = tmp_path / "call-history.jsonl"
+    cutoff = call_history._retention_cutoff()
+    rows = [
+        CallRecord.from_dict(
+            {"id": "expired", "timestamp": (cutoff - timedelta(days=1)).isoformat()}
+        ),
+        CallRecord.from_dict(
+            {"id": "recent", "timestamp": (cutoff + timedelta(days=1)).isoformat()}
+        ),
+    ]
+    path.write_text(
+        "".join(json.dumps(row.to_dict()) + "\n" for row in rows), encoding="utf-8"
+    )
+    monkeypatch.setattr(settings, "persist_stats", True)
+    monkeypatch.setattr(call_history, "resolve_call_history_file", lambda: path)
+
+    store = CallHistoryStore()
+
+    assert [row.id for row in store._records] == ["recent"]
+    persisted = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [row["id"] for row in persisted] == ["recent"]
+
+
 def test_retry_includes_other_rows_of_same_generation_before_scope_filters(history):
     first = history.record(
         endpoint="demo", model="demo", account_id="old", status="error", http_status=503
@@ -115,17 +194,19 @@ def test_retry_includes_other_rows_of_same_generation_before_scope_filters(histo
     second = history.record(endpoint="demo", model="demo", account_id="new")
     second.request_id = first.request_id
     second.attempt_details = [*first.attempt_details, AttemptDetail(2, 300)]
-    first.timestamp = "2026-01-01T00:00:00+00:00"
-    second.timestamp = "2026-01-01T00:00:02+00:00"
+    now = datetime.now(UTC)
+    first.timestamp = (now - timedelta(seconds=2)).isoformat()
+    second.timestamp = (now - timedelta(seconds=1)).isoformat()
     only = history.record(
         endpoint="demo", model="demo", account_id="old", status="error", http_status=503
     )
+    only.timestamp = now.isoformat()
     only.attempt_details = list(first.attempt_details)
     assert history.query(status="retried")["total"] == 2
     assert history.query(status="retried", account_id="old")["total"] == 1
     assert (
         history.query(
-            status="retried", since=datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC)
+            status="retried", since=now - timedelta(milliseconds=1500)
         )["total"]
         == 1
     )

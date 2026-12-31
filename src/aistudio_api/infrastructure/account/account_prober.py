@@ -239,7 +239,11 @@ async def probe_aistudio_session(
         ) as new_client:
             return await _do_probe(new_client)
     except Exception as e:
-        return True, f"probe_error:{e}"
+        # 探活失败时保守地保留当前会话，但只把异常类型写入日志和 reason。
+        # 异常文本可能包含请求地址、代理信息或其他连接细节。
+        error_type = type(e).__name__
+        logger.warning("AI Studio 会话探活请求异常: error_type=%s", error_type)
+        return True, f"probe_error:{error_type}"
 
 
 async def rotate_google_cookies(
@@ -310,8 +314,15 @@ async def rotate_google_cookies(
         ) as new_client:
             return await _do_rotate(new_client)
     except Exception as e:
-        logger.debug("请求 RotateCookies 失败: %s", e)
-        return {"ok": False, "status": 0, "updated": [], "error": str(e)}
+        error_type = type(e).__name__
+        logger.warning("请求 RotateCookies 异常: error_type=%s", error_type)
+        return {
+            "ok": False,
+            "status": 0,
+            "updated": [],
+            "error": str(e),
+            "error_type": error_type,
+        }
 
 
 async def probe_google_accounts_infinite(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
 import contextlib
 import json
 import threading
@@ -12,6 +13,7 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 from aistudio_api.application.request_activity import (
     AttemptDetail,
@@ -25,7 +27,33 @@ from aistudio_api.infrastructure.utils.logger import get_logger
 logger = get_logger("call_history")
 
 MAX_CALL_HISTORY_RECORDS = 1000
+CALL_HISTORY_RETENTION_MONTHS = 6
 SLOW_REQUEST_MS = 60_000
+
+
+class ModelCallSummary(TypedDict):
+    requests: int
+    success: int
+    rate_limited: int
+    errors: int
+    prompt_tokens: int
+    completion_tokens: int
+    reasoning_tokens: int
+    cached_tokens: int
+    total_tokens: int
+    last_used: str | None
+
+
+def _retention_cutoff(now: datetime | None = None) -> datetime:
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    current = current.astimezone(UTC)
+    month_index = current.year * 12 + current.month - 1 - CALL_HISTORY_RETENTION_MONTHS
+    year, month_index = divmod(month_index, 12)
+    month = month_index + 1
+    day = min(current.day, calendar.monthrange(year, month)[1])
+    return current.replace(year=year, month=month, day=day)
 
 
 @dataclass(slots=True)
@@ -130,6 +158,24 @@ class CallRecord:
         if timestamp.tzinfo is None:
             timestamp = timestamp.replace(tzinfo=UTC)
         return timestamp >= since
+
+    def recorded_before(self, until: datetime) -> bool:
+        try:
+            timestamp = datetime.fromisoformat(self.timestamp)
+        except ValueError:
+            return False
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=UTC)
+        return timestamp < until
+
+    def expired_before(self, cutoff: datetime) -> bool:
+        try:
+            timestamp = datetime.fromisoformat(self.timestamp)
+        except ValueError:
+            return False
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=UTC)
+        return timestamp < cutoff
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -243,10 +289,21 @@ class CallHistoryStore:
         if self._loaded_path != current_path:
             self.load()
 
+    def _prune_expired_locked(self, cutoff: datetime | None = None) -> int:
+        boundary = cutoff or _retention_cutoff()
+        retained = [rec for rec in self._records if not rec.expired_before(boundary)]
+        removed = len(self._records) - len(retained)
+        if removed:
+            self._records = deque(retained, maxlen=self._maxlen)
+            # Force compaction instead of appending past entries back to JSONL.
+            self._persisted_lines = self._maxlen * 2 + 1
+        return removed
+
     def load(self) -> None:
         if not settings.persist_stats:
             return
         path = resolve_call_history_file()
+        needs_compaction = False
         with self._lock:
             self._records.clear()
             self._pending_append.clear()
@@ -255,16 +312,33 @@ class CallHistoryStore:
             if not path.is_file():
                 return
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-                non_empty = [line.strip() for line in lines if line.strip()]
-                self._persisted_lines = len(non_empty)
-                for text in non_empty[-self._maxlen :]:
-                    with contextlib.suppress(Exception):
-                        raw = json.loads(text)
-                        if isinstance(raw, dict):
-                            self._records.append(CallRecord.from_dict(raw))
+                cutoff = _retention_cutoff()
+                with path.open(encoding="utf-8") as source:
+                    for line in source:
+                        text = line.strip()
+                        if not text:
+                            continue
+                        self._persisted_lines += 1
+                        try:
+                            raw = json.loads(text)
+                            if not isinstance(raw, dict):
+                                continue
+                            rec = CallRecord.from_dict(raw)
+                        except Exception:
+                            continue
+                        if rec.expired_before(cutoff):
+                            needs_compaction = True
+                            continue
+                        self._records.append(rec)
+                if self._persisted_lines != len(self._records):
+                    needs_compaction = True
+                if needs_compaction:
+                    self._persisted_lines = self._maxlen * 2 + 1
             except Exception as exc:
+                needs_compaction = False
                 logger.warning("读取调用记录文件 %s 失败: %s", path, exc)
+        if needs_compaction:
+            self._schedule_save(immediate=True)
 
     def _flush_sync(self) -> None:
         if not settings.persist_stats:
@@ -420,13 +494,17 @@ class CallHistoryStore:
         )
         if activity:
             rec.set_timings(activity)
+        pruned = 0
         with self._lock:
+            pruned = self._prune_expired_locked()
             self._records.append(rec)
             if not settings.persist_stats:
                 return rec
             self._pending_append.append(rec)
             self._dirty_count += 1
-        self._schedule_save(immediate=status in ("rate_limited", "error"))
+        self._schedule_save(
+            immediate=pruned > 0 or status in ("rate_limited", "error")
+        )
         return rec
 
     def query(
@@ -439,10 +517,14 @@ class CallHistoryStore:
         account_id: str | None = None,
         search: str | None = None,
         since: datetime | None = None,
+        until: datetime | None = None,
     ) -> dict[str, object]:
         self._ensure_loaded()
         with self._lock:
+            pruned = self._prune_expired_locked()
             all_items = list(reversed(self._records))
+        if pruned:
+            self._schedule_save(immediate=True)
 
         distinct_models = sorted({r.model for r in all_items if r.model})
         account_map: dict[str, dict[str, str]] = {}
@@ -475,6 +557,8 @@ class CallHistoryStore:
                 continue
             if since is not None and not rec.recorded_since(since):
                 continue
+            if until is not None and not rec.recorded_before(until):
+                continue
             if norm_model and rec.model.lower() != norm_model:
                 continue
             if norm_acc and rec.account_id != norm_acc:
@@ -500,9 +584,42 @@ class CallHistoryStore:
         success_count = sum(1 for r in filtered if r.status == "success")
         rl_count = sum(1 for r in filtered if r.status == "rate_limited")
         err_count = sum(1 for r in filtered if r.status == "error")
+        prompt_tokens = sum(r.prompt_tokens for r in filtered)
+        completion_tokens = sum(r.completion_tokens for r in filtered)
+        reasoning_tokens = sum(r.reasoning_tokens for r in filtered)
+        cached_tokens = sum(r.cached_tokens for r in filtered)
         total_tokens = sum(r.total_tokens for r in filtered)
         durations = [r.duration_ms for r in filtered if r.duration_ms > 0]
         ttfts = [r.ttft_ms for r in filtered if r.ttft_ms is not None and r.ttft_ms > 0]
+        model_summaries: dict[str, ModelCallSummary] = {}
+        for rec in filtered:
+            summary = model_summaries.setdefault(
+                rec.model,
+                {
+                    "requests": 0,
+                    "success": 0,
+                    "rate_limited": 0,
+                    "errors": 0,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "cached_tokens": 0,
+                    "total_tokens": 0,
+                    "last_used": rec.timestamp,
+                },
+            )
+            summary["requests"] += 1
+            if rec.status == "success":
+                summary["success"] += 1
+            elif rec.status == "rate_limited":
+                summary["rate_limited"] += 1
+            elif rec.status == "error":
+                summary["errors"] += 1
+            summary["prompt_tokens"] += rec.prompt_tokens
+            summary["completion_tokens"] += rec.completion_tokens
+            summary["reasoning_tokens"] += rec.reasoning_tokens
+            summary["cached_tokens"] += rec.cached_tokens
+            summary["total_tokens"] += rec.total_tokens
 
         safe_limit = max(1, min(200, limit))
         safe_offset = max(0, offset)
@@ -520,6 +637,10 @@ class CallHistoryStore:
                 "success": success_count,
                 "rate_limited": rl_count,
                 "error": err_count,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "reasoning_tokens": reasoning_tokens,
+                "cached_tokens": cached_tokens,
                 "total_tokens": total_tokens,
                 "avg_duration_ms": round(sum(durations) / len(durations), 1)
                 if durations
@@ -527,6 +648,7 @@ class CallHistoryStore:
                 "avg_ttft_ms": round(sum(ttfts) / len(ttfts), 1) if ttfts else None,
             },
             "models": distinct_models,
+            "model_summaries": model_summaries,
             "accounts": list(account_map.values()),
         }
 

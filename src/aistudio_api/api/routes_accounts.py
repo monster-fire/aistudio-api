@@ -36,6 +36,7 @@ from aistudio_api.application.account_import_service import (
 from aistudio_api.infrastructure.account.account_prober import (
     probe_account_benefit_tier,
     probe_account_email,
+    probe_aistudio_session,
 )
 from aistudio_api.infrastructure.account.benefit_tier import normalize_benefit_tier
 from aistudio_api.infrastructure.account.credential_cache import (
@@ -285,15 +286,85 @@ async def rotate_account_cookies(
     gateway_session = runtime_state.client.session if runtime_state.client else None
     res = await account_service.rotate_account_cookies(account_id, gateway_session)
     ok = bool(res.get("ok"))
+    raw_status = res.get("status")
+    status = raw_status if isinstance(raw_status, int) else 0
+    skipped = str(res.get("skipped") or "")
+    probe_state = "not_checked"
+    probe_reason = ""
+
+    stats = (
+        runtime_state.rotator.get_account_stats(account_id)
+        if runtime_state.rotator is not None
+        else None
+    )
+    updated = res.get("updated")
+    if ok and (bool(stats and stats.session_expired) or not updated):
+        fresh_cookies = res.get("cookies")
+        if isinstance(fresh_cookies, dict):
+            fresh_cookies = {
+                key: value
+                for key, value in fresh_cookies.items()
+                if isinstance(key, str) and isinstance(value, str)
+            }
+        else:
+            auth_path = account_service.get_account_auth_path(account_id)
+            fresh_cookies = load_cookies_from_auth_file(auth_path) if auth_path else {}
+        alive, reason = await probe_aistudio_session(fresh_cookies)
+        probe_state = "alive" if alive else "signed_out"
+        probe_reason = reason
+        if not alive:
+            ok = False
+            status = 401
+            res["error"] = f"AI Studio session probe failed: {reason}"
+
     if ok and runtime_state.rotator:
         runtime_state.rotator.clear_cooldown(account_id)
+
+    if ok:
+        message = (
+            "Cookie 滚动凭据已更新"
+            if isinstance(updated, list) and updated
+            else "登录态探活正常，当前无需更新 Cookie"
+        )
+    elif skipped == "missing_seed":
+        message = (
+            "当前 Cookie 缺少 Google 滚动续期凭据（LSID 或 __Secure-1PSIDTS），"
+            "无法自动续期，请重新导入完整的 Google Cookie"
+        )
+    elif status in (401, 403):
+        message = (
+            "Google 登录态已失效，现有 Cookie 无法重新登录，请重新获取并导入 Cookie"
+        )
+    elif res.get("error"):
+        message = f"Cookie 续期请求失败：{res['error']}"
+    else:
+        message = f"Cookie 续期未完成（HTTP {status or '未知'}）"
+
+    updated_names = (
+        [name for name in updated if isinstance(name, str)]
+        if isinstance(updated, list)
+        else []
+    )
+    log_fn = log.info if ok else log.warning
+    log_fn(
+        "手动 Cookie 续期结果: account=%s, ok=%s, status=%s, skipped=%s, error_type=%s, updated=%s, probe=%s, probe_reason=%s",
+        account_id,
+        ok,
+        status or "unknown",
+        skipped or "-",
+        res.get("error_type") or "-",
+        ",".join(updated_names) or "none",
+        probe_state,
+        probe_reason or "-",
+    )
     return {
         "ok": ok,
         "account_id": account_id,
-        "status": res.get("status", 0),
+        "status": status,
         "updated": res.get("updated", []),
-        "skipped": res.get("skipped"),
+        "skipped": skipped or None,
         "error": res.get("error"),
+        "message": message,
     }
 
 

@@ -1,0 +1,1 @@
+.stage-glow[data-v-1d18af69]{animation:stage-pulse-1d18af69 1.8s ease-in-out infinite}@keyframes stage-pulse-1d18af69{0%,to{box-shadow:0 0 0 2px color-mix(in srgb,currentColor 12%,transparent)}50%{box-shadow:0 0 12px currentColor,0 0 0 4px color-mix(in srgb,currentColor 22%,transparent)}}

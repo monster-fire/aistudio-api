@@ -153,6 +153,7 @@ async def cookie_rotation_loop(
 ) -> None:
     """后台定时轮换账号滚动 Cookie (__Secure-1PSIDTS / SIDCC)，间隔 7 分钟。"""
     await sleep_fn(5.0)
+    warned_failures: set[str] = set()
     while True:
         try:
             now_ts = time.time()
@@ -202,8 +203,33 @@ async def cookie_rotation_loop(
                         or rot_res.get("skipped") == "rate_limit_backoff"
                     ):
                         continue
+                    if not rot_res.get("ok"):
+                        warning_key = ":".join(
+                            (
+                                acc.id,
+                                cookie_id,
+                                str(status_code or "unknown"),
+                                str(rot_res.get("skipped") or ""),
+                                str(rot_res.get("error_type") or ""),
+                            )
+                        )
+                        if warning_key not in warned_failures:
+                            warned_failures.add(warning_key)
+                            logger.warning(
+                                "账号 %s 自动 Cookie 续期失败: status=%s, skipped=%s, error_type=%s",
+                                acc.id,
+                                status_code or "unknown",
+                                rot_res.get("skipped") or "",
+                                rot_res.get("error_type") or "unknown",
+                            )
+                    else:
+                        warned_failures = {
+                            key
+                            for key in warned_failures
+                            if not key.startswith(f"{acc.id}:")
+                        }
                     if status_code == 401:
-                        alive, _ = await account_prober.probe_aistudio_session(
+                        alive, reason = await account_prober.probe_aistudio_session(
                             cdict, client=rot_client
                         )
                         if not account_service.is_cookie_generation_current(
@@ -211,7 +237,18 @@ async def cookie_rotation_loop(
                         ):
                             continue
                         if not alive:
+                            logger.error(
+                                "账号 %s 自动 Cookie 续期返回 401，AI Studio 探活确认已退出: reason=%s",
+                                acc.id,
+                                reason,
+                            )
                             rotator.record_session_expired(acc.id)
+                        else:
+                            logger.warning(
+                                "账号 %s Cookie 轮换接口返回 401，但 AI Studio 探活仍正常: reason=%s",
+                                acc.id,
+                                reason,
+                            )
                         continue
                     new_cdict = rot_res.get("cookies")
                     after_ts = (
@@ -225,7 +262,7 @@ async def cookie_rotation_loop(
                         and after_ts
                         and before_ts == after_ts
                     ):
-                        alive, _ = await account_prober.probe_aistudio_session(
+                        alive, reason = await account_prober.probe_aistudio_session(
                             new_cdict if isinstance(new_cdict, dict) else cdict,
                             client=rot_client,
                         )
@@ -234,9 +271,39 @@ async def cookie_rotation_loop(
                         ):
                             continue
                         if not alive:
+                            logger.error(
+                                "账号 %s Cookie 轮换返回 HTTP 200 但滚动凭据未变化，AI Studio 探活确认已退出: reason=%s",
+                                acc.id,
+                                reason,
+                            )
                             rotator.record_session_expired(acc.id)
+                        else:
+                            logger.debug(
+                                "账号 %s Cookie 轮换返回 HTTP 200 且凭据未变化，AI Studio 探活正常: reason=%s",
+                                acc.id,
+                                reason,
+                            )
+                    elif status_code == 200 and isinstance(new_cdict, dict):
+                        updated_names = rot_res.get("updated")
+                        if isinstance(updated_names, list) and updated_names:
+                            logger.info(
+                                "账号 %s 自动 Cookie 轮换成功: updated=%s",
+                                acc.id,
+                                ",".join(
+                                    name
+                                    for name in updated_names
+                                    if isinstance(name, str)
+                                ),
+                            )
+                        else:
+                            logger.debug(
+                                "账号 %s 自动 Cookie 轮换返回 HTTP 200，Set-Cookie 未更新",
+                                acc.id,
+                            )
         except asyncio.CancelledError:
             break
         except Exception as e:
-            logger.debug("后台 Cookie 轮换巡检异常: %s", e)
+            logger.debug(
+                "后台 Cookie 轮换巡检异常: error_type=%s", type(e).__name__
+            )
         await sleep_fn(60.0)

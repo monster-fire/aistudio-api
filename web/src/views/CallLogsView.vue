@@ -14,7 +14,7 @@ const {
   clearing,
   autoRefresh,
   statusFilter,
-  timeRange,
+  timeFilter,
   maskEmails,
   modelFilter,
   accountFilter,
@@ -37,7 +37,7 @@ const {
 } = useCallRecords()
 
 const recordsPane = ref<HTMLElement>()
-watch([currentPage, statusFilter, timeRange, modelFilter, accountFilter, searchQuery], () => {
+watch([currentPage, statusFilter, timeFilter, modelFilter, accountFilter, searchQuery], () => {
   recordsPane.value?.scrollTo(0, 0)
 })
 </script>
@@ -65,7 +65,7 @@ watch([currentPage, statusFilter, timeRange, modelFilter, accountFilter, searchQ
     <div class="glass-panel overflow-hidden">
       <CallLogsToolbar
         v-model:status-filter="statusFilter"
-        v-model:time-range="timeRange"
+        v-model:time-filter="timeFilter"
         v-model:mask-emails="maskEmails"
         v-model:model-filter="modelFilter"
         v-model:account-filter="accountFilter"

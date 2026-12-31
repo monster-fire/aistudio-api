@@ -160,6 +160,10 @@ export interface CallRecordsSummary {
   success: number
   rate_limited: number
   error: number
+  prompt_tokens: number
+  completion_tokens: number
+  reasoning_tokens: number
+  cached_tokens: number
   total_tokens: number
   avg_duration_ms: number
   avg_ttft_ms?: number | null
@@ -171,6 +175,19 @@ export interface CallRecordsAccountOption {
   auth_user: string
 }
 
+export interface CallRecordModelSummary {
+  requests: number
+  success: number
+  rate_limited: number
+  errors: number
+  prompt_tokens: number
+  completion_tokens: number
+  reasoning_tokens: number
+  cached_tokens: number
+  total_tokens: number
+  last_used: string | null
+}
+
 export interface CallRecordsResponse {
   total: number
   limit: number
@@ -178,11 +195,13 @@ export interface CallRecordsResponse {
   items: CallRecordItem[]
   summary: CallRecordsSummary
   models: string[]
+  model_summaries?: Record<string, CallRecordModelSummary>
   accounts: CallRecordsAccountOption[]
 }
 
 export interface CallRecordsQuery {
   since?: string
+  until?: string
   limit?: number
   offset?: number
   status?: string

@@ -5,21 +5,11 @@ import { useConfirm } from '@/composables/useConfirm.ts'
 import { usePageRefresh } from '@/composables/usePageRefresh.ts'
 import { usePolling } from '@/composables/usePolling.ts'
 import { useToastStore } from '@/stores/toast.ts'
+import { resolveCallRecordTimeBounds, type CallRecordTimeFilter } from './callRecordTimeRange.ts'
 
 export type CallRecordStatusFilter = 'all' | 'success' | 'rate_limited' | 'error' | 'timeout' | 'retried'
-export type CallRecordTimeRange = 'all' | '15m' | '1h' | 'today' | '24h'
 
 const maskStorageKey = 'aistudio_call_logs_mask_emails'
-const rangeMinutes = { '15m': 15, '1h': 60, '24h': 1440 }
-
-// 在每次请求时重算滚动区间。「今天」取本地零点，跨夏令时也不依赖固定时差。
-function rangeStart(range: CallRecordTimeRange) {
-  if (range === 'all') return undefined
-  const start = new Date()
-  if (range === 'today') start.setHours(0, 0, 0, 0)
-  else start.setTime(start.getTime() - rangeMinutes[range] * 60_000)
-  return start.toISOString()
-}
 
 export function useCallRecords(pageSize = 50) {
   const toast = useToastStore()
@@ -29,7 +19,7 @@ export function useCallRecords(pageSize = 50) {
   const clearing = ref(false)
   const autoRefresh = ref(true)
   const statusFilter = ref<CallRecordStatusFilter>('all')
-  const timeRange = ref<CallRecordTimeRange>('all')
+  const timeFilter = ref<CallRecordTimeFilter>({ range: '24h' })
   const maskEmails = ref(false)
   try {
     maskEmails.value = localStorage.getItem(maskStorageKey) === 'true'
@@ -55,6 +45,10 @@ export function useCallRecords(pageSize = 50) {
       success: 0,
       rate_limited: 0,
       error: 0,
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      reasoning_tokens: 0,
+      cached_tokens: 0,
       total_tokens: 0,
       avg_duration_ms: 0,
       avg_ttft_ms: null,
@@ -85,12 +79,14 @@ export function useCallRecords(pageSize = 50) {
     loading.value = true
     try {
       const offset = (currentPage.value - 1) * pageSize
+      const timeBounds = resolveCallRecordTimeBounds(timeFilter.value)
       const res = await systemApi.getCallRecords(
         {
           limit: pageSize,
           offset,
           status: statusFilter.value,
-          since: rangeStart(timeRange.value),
+          since: timeBounds?.since,
+          until: timeBounds?.until,
           model: modelFilter.value || undefined,
           account_id: accountFilter.value || undefined,
           search: searchQuery.value.trim() || undefined,
@@ -157,7 +153,7 @@ export function useCallRecords(pageSize = 50) {
   }
 
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
-  watch([searchQuery, statusFilter, timeRange, modelFilter, accountFilter], ([query], [previous]) => {
+  watch([searchQuery, statusFilter, timeFilter, modelFilter, accountFilter], ([query], [previous]) => {
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
     if (query !== previous) {
       searchDebounceTimer = setTimeout(() => fetchRecords(true), 250)
@@ -297,7 +293,7 @@ export function useCallRecords(pageSize = 50) {
     clearing,
     autoRefresh,
     statusFilter,
-    timeRange,
+    timeFilter,
     maskEmails,
     modelFilter,
     accountFilter,

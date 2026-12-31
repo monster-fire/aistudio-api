@@ -9,6 +9,7 @@ import { Layers, ChevronDown, ChevronRight } from 'lucide-vue-next'
 
 const props = defineProps<{
   stats: Record<string, ModelStatItem>
+  rangeLabel?: string
 }>()
 
 const expandedModels = ref<Record<string, boolean>>({})
@@ -35,9 +36,17 @@ const statList = computed(() => {
           模型调用统计
         </h3>
       </div>
-      <span class="text-xs text-gray-400 font-mono">
-        {{ statList.length }} 个模型记录
-      </span>
+      <div class="text-right">
+        <span class="block text-xs text-gray-400 font-mono">
+          {{ statList.length }} 个模型记录
+        </span>
+        <span
+          v-if="props.rangeLabel"
+          class="mt-0.5 block text-[10px] text-cyan-200/70"
+        >
+          范围：{{ props.rangeLabel }}
+        </span>
+      </div>
     </div>
 
     <div class="overflow-x-auto">

@@ -107,10 +107,21 @@ async def _try_rotate_cookies_on_401(
         )
         before_ts = cdict.get("__Secure-1PSIDTS", "")
         if not cdict:
+            logger.warning(
+                "401 后无法尝试 Cookie 续期: account=%s, reason=empty_cookie_file",
+                active_acc.id,
+            )
             return False
-        alive, _ = await account_prober.probe_aistudio_session(cdict)
+        alive, probe_reason = await account_prober.probe_aistudio_session(cdict)
         if not is_request_generation_current(request_ctx):
             return True
+        if not alive:
+            logger.warning(
+                "401 后 Cookie 续期前探活失败: account=%s, reason=%s",
+                active_acc.id,
+                probe_reason,
+            )
+            return False
         if alive and hasattr(account_svc, "rotate_account_cookies"):
             session = runtime_state.client.session if runtime_state.client else None
             rot_res = await account_svc.rotate_account_cookies(
@@ -131,6 +142,18 @@ async def _try_rotate_cookies_on_401(
                 (after_ts and after_ts != before_ts)
                 or (isinstance(updated_names, list) and updated_names)
             )
+            logger.info(
+                "401 后 Cookie 轮换结果: account=%s, ok=%s, status=%s, skipped=%s, error_type=%s, updated=%s, probe=%s",
+                active_acc.id,
+                bool(rot_res.get("ok")),
+                rot_res.get("status", "unknown"),
+                rot_res.get("skipped") or "-",
+                rot_res.get("error_type") or "-",
+                ",".join(name for name in updated_names if isinstance(name, str))
+                if isinstance(updated_names, list) and updated_names
+                else "none",
+                probe_reason,
+            )
             if rot_res.get("ok") and rotated_any:
                 logger.info(
                     "账号 %s 触发 401 后完成 Cookie 轮换，原地重试",
@@ -138,7 +161,9 @@ async def _try_rotate_cookies_on_401(
                 )
                 return True
     except Exception as rot_err:
-        logger.debug("401 Cookie 轮换探测异常: %s", rot_err)
+        logger.debug(
+            "401 Cookie 轮换探测异常: error_type=%s", type(rot_err).__name__
+        )
     return False
 
 

@@ -347,12 +347,17 @@ export const useAccountsStore = defineStore('accounts', () => {
         if (rotated.ok) {
           const updatedCount = rotated.updated?.length || 0
           toast.success(
-            updatedCount > 0
-              ? `Cookie 续期完成，已更新 ${updatedCount} 项`
-              : 'Cookie 探活正常，无需轮换',
+            rotated.message
+              || (updatedCount > 0
+                ? `Cookie 续期完成，已更新 ${updatedCount} 项`
+                : 'Cookie 探活正常，无需轮换'),
           )
         } else {
-          toast.error(rotated.error || `Cookie 续期失败 (status=${rotated.status})`)
+          toast.error(
+            rotated.message
+              || rotated.error
+              || `Cookie 续期失败 (status=${rotated.status})`,
+          )
         }
       },
       refresh: 'all',

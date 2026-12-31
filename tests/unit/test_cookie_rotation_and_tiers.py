@@ -40,6 +40,59 @@ def test_apply_set_cookies_and_filter_host_only():
 
 
 @pytest.mark.asyncio
+async def test_rotate_google_cookies_exposes_safe_error_type_for_diagnostics(caplog):
+    import httpx
+
+    from aistudio_api.infrastructure.account.account_prober import rotate_google_cookies
+
+    def fail_request(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("offline", request=request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(fail_request))
+    try:
+        result = await rotate_google_cookies(
+            {"LSID": "synthetic-secret"}, client=client
+        )
+    finally:
+        await client.aclose()
+
+    assert result["ok"] is False
+    assert result["status"] == 0
+    assert result["error_type"] == "ConnectError"
+    assert "synthetic-secret" not in str(result.get("error_type"))
+    assert "synthetic-secret" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_probe_session_logs_only_exception_type(caplog):
+    import httpx
+
+    from aistudio_api.infrastructure.account.account_prober import (
+        probe_aistudio_session,
+    )
+
+    def fail_request(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(
+            "proxy=http://user:secret@example.test", request=request
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(fail_request))
+    try:
+        alive, reason = await probe_aistudio_session(
+            {"SID": "synthetic-secret", "SAPISID": "synthetic-sapisid"},
+            client=client,
+        )
+    finally:
+        await client.aclose()
+
+    assert alive is True
+    assert reason == "probe_error:ConnectError"
+    assert "ConnectError" in caplog.text
+    assert "synthetic-secret" not in caplog.text
+    assert "user:secret" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_rotate_google_cookies_and_sibling_sync(tmp_path):
     import httpx
 

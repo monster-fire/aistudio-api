@@ -52,7 +52,7 @@ const emit = defineEmits<{
       type="button"
       class="p-1 text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
       :class="{ 'opacity-50 cursor-not-allowed': rotatingCookies }"
-      title="主动轮换续期此账号及其同源子账号的 Cookie"
+      title="刷新仍有效登录态的滚动 Cookie；无法重新登录已失效的 Google 会话"
       :disabled="rotatingCookies"
       @click="emit('rotateCookies')"
     >

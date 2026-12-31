@@ -126,6 +126,7 @@ export const systemApi = {
     if (params.offset !== undefined) query.set('offset', String(params.offset))
     if (params.status && params.status !== 'all') query.set('status', params.status)
     if (params.since) query.set('since', params.since)
+    if (params.until) query.set('until', params.until)
     if (params.model) query.set('model', params.model)
     if (params.account_id) query.set('account_id', params.account_id)
     if (params.search) query.set('search', params.search)
