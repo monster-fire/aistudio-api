@@ -132,7 +132,7 @@ const statusOptions: Array<{ key: CallRecordStatusFilter; label: string }> = [
         <input
           :value="searchQuery"
           type="text"
-          placeholder="搜索模型、账号或报错详情..."
+          placeholder="搜索请求 ID、模型、账号或错误"
           class="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-gray-200 bg-gray-50/60 text-gray-700 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-400"
           @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
         >

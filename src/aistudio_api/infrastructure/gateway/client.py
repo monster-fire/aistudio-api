@@ -38,6 +38,7 @@ from aistudio_api.infrastructure.gateway.wire_codec import (
     extract_decision_digest_contents,
 )
 from aistudio_api.infrastructure.gateway.wire_parser import (
+    has_candidate_signal,
     is_upstream_policy_block_text,
     parse_text_output,
 )
@@ -269,6 +270,14 @@ class AIStudioClient:
             if is_html_payload(raw_text):
                 raise TransportError("upstream returned HTML error page on HTTP 200")
             output = parse_text_output(raw_text)
+            if not (
+                output.usage
+                or output.response_id
+                or any(
+                    has_candidate_signal(candidate) for candidate in output.candidates
+                )
+            ):
+                raise TransportError("empty or unparseable 200 response")
             if is_upstream_policy_block_text(output.text):
                 raise RequestError(400, "Upstream prompt blocked by Google policy")
             merged_output = merge_candidate_output(merged_output, output)

@@ -7,8 +7,21 @@ from unittest.mock import MagicMock
 
 from aistudio_api.api.state import RuntimeState
 from aistudio_api.application.account_rotator import AccountRotator
+from aistudio_api.application.call_history import CallHistoryStore
+from aistudio_api.config import settings
 from aistudio_api.infrastructure.account.account_models import AccountMeta
 from aistudio_api.infrastructure.account.account_store import AccountStore
+
+
+def test_history_without_persistence_keeps_only_recent_records(monkeypatch):
+    monkeypatch.setattr(settings, "persist_stats", False)
+    history = CallHistoryStore(maxlen=2)
+    for index in range(10):
+        history.record(endpoint="generateContent", model=f"model-{index}")
+
+    assert history.query()["models"] == ["model-8", "model-9"]
+    assert not history._pending_append
+    assert history._dirty_count == 0
 
 
 def test_model_stats_persistence(tmp_path, monkeypatch):

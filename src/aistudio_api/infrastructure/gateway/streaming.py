@@ -32,12 +32,16 @@ from aistudio_api.infrastructure.gateway.stream_parser import (
 )
 from aistudio_api.infrastructure.gateway.wire_parser import (
     WIRE_RESPONSE_ID_INDEX,
+    has_candidate_signal,
     is_terminal_wire_finish_reason,
     is_upstream_policy_block_text,
     parse_response_chunk,
 )
 from aistudio_api.infrastructure.gateway.wire_spec import WIRE_FINISH_REASON_CONTINUING
-from aistudio_api.infrastructure.gateway.wire_usage_parser import parse_chunk_usage
+from aistudio_api.infrastructure.gateway.wire_usage_parser import (
+    UsageAccumulator,
+    observe_completion,
+)
 from aistudio_api.infrastructure.utils.logger import get_logger
 
 logger = get_logger("streaming")
@@ -68,14 +72,13 @@ class StreamingGateway:
         for continuation_round in range(MAX_CONTINUATION_ROUNDS + 1):
             parser = IncrementalJSONStreamParser()
             utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            latest_usage: dict[str, object] | None = None
+            round_usage = UsageAccumulator()
             latest_finish_reason: int | None = None
             latest_raw_finish_reason: int | None = None
             latest_continuation_token: str = ""
-            latest_response_id: str | None = None
+            saw_response = False
             raw_parts: list[str] = []
             head_sample: str = ""
-            emitted_any_chunk = False
             has_received_chunks = False
             status_code = 0
             accumulated_text_parts: list[str] = []
@@ -85,28 +88,30 @@ class StreamingGateway:
             def emit_parsed_chunk(
                 parsed_chunk: list[object],
                 _acc_parts: list[str] = accumulated_text_parts,
+                _usage: UsageAccumulator = round_usage,
+                _previous: dict[str, object] | None = cumulative_usage,
             ) -> list[tuple[str, object | None]]:
                 nonlocal \
-                    latest_usage, \
                     latest_finish_reason, \
                     latest_raw_finish_reason, \
                     latest_continuation_token, \
-                    latest_response_id, \
+                    saw_response, \
                     accumulated_text_len, \
                     policy_prefix_checked
                 events: list[tuple[str, object | None]] = []
-                usage = parse_chunk_usage(parsed_chunk)
-                if usage:
-                    latest_usage = usage
+                completion = _usage.consume_chunk(parsed_chunk)
+                if completion is not None:
+                    observe_completion(completion, _previous)
                 if (
                     isinstance(parsed_chunk, list)
                     and len(parsed_chunk) > WIRE_RESPONSE_ID_INDEX
                     and isinstance(parsed_chunk[WIRE_RESPONSE_ID_INDEX], str)
                     and parsed_chunk[WIRE_RESPONSE_ID_INDEX]
                 ):
-                    latest_response_id = str(parsed_chunk[WIRE_RESPONSE_ID_INDEX])
-                    events.append(("response_id", latest_response_id))
+                    events.append(("response_id", parsed_chunk[WIRE_RESPONSE_ID_INDEX]))
+                    saw_response = True
                 candidate = parse_response_chunk(parsed_chunk)
+                saw_response = saw_response or has_candidate_signal(candidate)
                 if candidate.continuation_token:
                     latest_continuation_token = candidate.continuation_token
                 if candidate.finish_reason is not None and candidate.finish_reason != 0:
@@ -236,24 +241,27 @@ class StreamingGateway:
                             continue
                         if status_code != 200:
                             raw_parts.append(text_payload)
-                        elif len(head_sample) < 512:
+                            continue
+                        if len(head_sample) < 512:
                             head_sample += text_payload[: 512 - len(head_sample)]
                         for parsed_chunk in parser.feed(text_payload):
                             for event in emit_parsed_chunk(parsed_chunk):
-                                emitted_any_chunk = True
                                 yield event
             trailing_text = utf8_decoder.decode(b"", final=True)
             if trailing_text:
                 if status_code != 200:
                     raw_parts.append(trailing_text)
-                for parsed_chunk in parser.feed(trailing_text):
-                    for event in emit_parsed_chunk(parsed_chunk):
-                        emitted_any_chunk = True
-                        yield event
+                else:
+                    for parsed_chunk in parser.feed(trailing_text):
+                        for event in emit_parsed_chunk(parsed_chunk):
+                            yield event
 
+            # finish() repairs the last fragment and resets the parser state.
+            json_truncated = (
+                parser.depth > 0 or parser.chunk_start is not None or parser.in_string
+            )
             for parsed_chunk in parser.finish():
                 for event in emit_parsed_chunk(parsed_chunk):
-                    emitted_any_chunk = True
                     yield event
             logger.debug(
                 "流式读取结束: model=%s, round=%d, 收到分块=%s",
@@ -272,13 +280,15 @@ class StreamingGateway:
                 raise TransportError(
                     "stream ended before any data arrived (connection truncated)"
                 )
-            if not emitted_any_chunk and head_sample:
+            latest_usage = round_usage.snapshot() or None
+            if not saw_response and not latest_usage:
                 if is_login_redirect_payload(head_sample):
                     raise SessionExpiredError("登录态已失效: 被重定向至 Google 登录页")
                 if is_html_payload(head_sample):
                     raise TransportError(
                         "upstream returned HTML error page on HTTP 200"
                     )
+                raise TransportError("empty or unparseable 200 stream response")
 
             cumulative_usage = merge_continuation_usage(cumulative_usage, latest_usage)
 
@@ -304,9 +314,6 @@ class StreamingGateway:
                 )
                 continue
 
-            json_truncated = (
-                parser.depth > 0 or parser.chunk_start is not None or parser.in_string
-            )
             if is_terminal_wire_finish_reason(latest_finish_reason):
                 final_finish_reason = latest_finish_reason
             elif json_truncated or is_gemini4_model(model):

@@ -362,14 +362,10 @@ def test_repo_config_matches_playground_quotas_and_paid_tiers(monkeypatch):
     )
     assert resolve_tier_quota_limits(
         "Free", "gemini-helium", config_path=repo_config
-    ) == resolve_tier_quota_limits(
-        "Free", "gemini-4-hydrogen", config_path=repo_config
-    )
+    ) == resolve_tier_quota_limits("Free", "gemini-4-hydrogen", config_path=repo_config)
     assert resolve_tier_quota_limits(
         "Plus", "gemini-helium", config_path=repo_config
-    ) == resolve_tier_quota_limits(
-        "Plus", "gemini-4-hydrogen", config_path=repo_config
-    )
+    ) == resolve_tier_quota_limits("Plus", "gemini-4-hydrogen", config_path=repo_config)
     assert resolve_tier_quota_limits(
         "Pro", "gemini-helium", config_path=repo_config
     ) == resolve_tier_quota_limits("Pro", "gemini-4-hydrogen", config_path=repo_config)

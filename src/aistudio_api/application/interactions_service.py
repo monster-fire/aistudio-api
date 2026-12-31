@@ -10,7 +10,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from aistudio_api.api.schemas import GeminiGenerateContentRequest
-from aistudio_api.application.api_service_gemini import handle_gemini_generate_content
+from aistudio_api.application.api_service_gemini import (
+    generate_content_result,
+    handle_gemini_generate_content,
+)
 from aistudio_api.infrastructure.gateway.client import AIStudioClient
 
 
@@ -230,10 +233,8 @@ async def create_interaction(
     interaction_store.put(rec)
 
     if not bool(body.get("stream")):
-        resp = await handle_gemini_generate_content(
-            model, gem_req, client, stream=False
-        )
-        dumped = resp.model_dump(mode="json", exclude_none=True)  # type: ignore[union-attr]
+        resp = await generate_content_result(model, gem_req, client)
+        dumped = resp.model_dump(mode="json", exclude_none=True)
         cands = dumped.get("candidates") or []
         raw_parts = (
             cands[0].get("content", {}).get("parts", [])

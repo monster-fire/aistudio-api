@@ -10,6 +10,9 @@ import type {
   UpdateLoggingConfigRequest,
   UpdateLoggingConfigResponse,
   HealthCheckResponse,
+  CallActivitySnapshot,
+  ReplayStatus,
+  ReplayUpdate,
   CallRecordsResponse,
   CallRecordsQuery,
 } from '@/types'
@@ -92,6 +95,22 @@ export const systemApi = {
       method: 'PUT',
       body: JSON.stringify(req),
     })
+  },
+
+  getCallActivity(signal: AbortSignal): Promise<CallActivitySnapshot> {
+    return request('/api/call-activity', { signal, cache: 'no-store' })
+  },
+
+  cancelDetached(id: string): Promise<{ cancelled: boolean }> {
+    return request(`/api/call-activity/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  updateReplay(update: ReplayUpdate): Promise<ReplayStatus> {
+    return request('/api/replay', { method: 'PATCH', body: JSON.stringify(update) })
+  },
+
+  clearReplay(): Promise<{ cleared: number }> {
+    return request('/api/replay', { method: 'DELETE' })
   },
 
   getCallRecords(params: CallRecordsQuery = {}, options: { signal?: AbortSignal } = {}): Promise<CallRecordsResponse> {

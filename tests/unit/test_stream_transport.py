@@ -127,6 +127,51 @@ async def test_streaming_gateway_split_utf8_chunks():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cut", ["inside_text", "outer_array"])
+async def test_truncated_stream_without_finish_reason_never_reports_stop(cut):
+    candidate = [[[[None, "partial"]], "model"]]
+    raw = json.dumps([[[[candidate]]]])
+    end = raw.index("partial") + len("partial") if cut == "inside_text" else -1
+
+    class MockSession:
+        async def send_streaming_request(self, **kwargs):
+            yield "status", 200
+            yield "chunk", raw[:end].encode()
+
+    gateway = StreamingGateway(session=MockSession())  # type: ignore[arg-type]
+    request = PreparedRequest(url="https://example.test", headers={}, body="{}")
+    events = []
+    with pytest.raises(TransportError, match="incomplete response"):
+        async for event in gateway.stream_chat(
+            request=request, model="gemini-2.5-flash"
+        ):
+            events.append(event)
+    assert events == [("body", "partial")]
+
+
+@pytest.mark.asyncio
+async def test_missing_outer_bracket_preserves_explicit_finish_reason():
+    candidate = [[[[None, "complete"]], "model"], 2]
+    raw = json.dumps([[[[candidate]]]])
+
+    class MockSession:
+        async def send_streaming_request(self, **kwargs):
+            yield "status", 200
+            yield "chunk", raw[:-1].encode()
+
+    gateway = StreamingGateway(session=MockSession())  # type: ignore[arg-type]
+    request = PreparedRequest(url="https://example.test", headers={}, body="{}")
+    events = [
+        event
+        async for event in gateway.stream_chat(
+            request=request, model="gemini-2.5-flash"
+        )
+    ]
+    assert ("finish_reason", 2) in events
+    assert events[-1] == ("done", None)
+
+
+@pytest.mark.asyncio
 async def test_transport_sanitizes_lone_utf16_surrogates():
     """Verify lone UTF-16 surrogates in request body never raise UnicodeEncodeError."""
     transport = HTTPStreamTransport()

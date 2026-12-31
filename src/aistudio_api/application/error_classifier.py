@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+import httpx
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
 
@@ -16,7 +17,9 @@ from aistudio_api.domain.errors import (
     SessionExpiredError,
     StaleSessionError,
     TransportError,
+    TransportTimeout,
     UsageLimitExceeded,
+    is_transport_error,
     parse_upstream_grpc_error,
 )
 
@@ -124,6 +127,18 @@ def active_account_cooldown_remaining(account_id: str | None, model: str) -> flo
         return 0.0
 
 
+def classify_transport_error(exc: Exception) -> tuple[int, str, str] | None:
+    """Preserve typed deadlines through HTTP/IPC wrappers and exclude pool waits."""
+    cause = exc.__cause__ if isinstance(exc, TransportError) and exc.__cause__ else exc
+    if isinstance(
+        cause, (TimeoutError, TransportTimeout, httpx.TimeoutException)
+    ) and not isinstance(cause, httpx.PoolTimeout):
+        return 504, str(exc) or "Upstream request timed out.", "DEADLINE_EXCEEDED"
+    if is_transport_error(exc) or isinstance(exc, httpx.PoolTimeout):
+        return 502, str(exc), "UNAVAILABLE"
+    return None
+
+
 def classify_gemini_error_payload(exc: Exception) -> tuple[int, str, str]:
     """Extract standard Gemini HTTP status code, message, and status string from an exception."""
     if isinstance(exc, SessionExpiredError):
@@ -161,8 +176,8 @@ def classify_gemini_error_payload(exc: Exception) -> tuple[int, str, str]:
             clean_msg,
             _HTTP_STATUS_MAP.get(status, "INTERNAL" if status >= 500 else "UNKNOWN"),
         )
-    if isinstance(exc, TransportError):
-        return 502, str(exc), "UNAVAILABLE"
+    if transport_error := classify_transport_error(exc):
+        return transport_error
     if isinstance(exc, AistudioError):
         return 500, str(exc), "INTERNAL"
     return 500, str(exc), "INTERNAL"

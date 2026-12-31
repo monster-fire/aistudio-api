@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 
 from fastapi import HTTPException
@@ -25,6 +24,7 @@ from aistudio_api.api.schemas import (
 from aistudio_api.api.sse import (
     RequestStreamingResponse,
     close_generation_task,
+    format_json_error,
 )
 from aistudio_api.api.state import runtime_state
 from aistudio_api.application.account_orchestrator import (
@@ -50,6 +50,7 @@ from aistudio_api.application.gemini_decisions import (
     handle_gemini_decisions as _handle_gemini_decisions,
 )
 from aistudio_api.application.gemini_streaming import build_gemini_streaming_response
+from aistudio_api.application.request_activity import GenerationActivity
 from aistudio_api.application.retry_context import (
     effective_max_retries,
     prepare_content_request,
@@ -110,6 +111,7 @@ async def _do_generate_content(
     model_path: str,
     req: GeminiGenerateContentRequest,
     client: AIStudioClient,
+    activity: GenerationActivity | None = None,
 ) -> GeminiGenerateContentResponse:
     last_error: Exception | None = None
     auth_manager = Auth403RetryManager()
@@ -125,6 +127,8 @@ async def _do_generate_content(
         inflight_acc_id: str | None = None
         attempt_start = time.perf_counter()
         try:
+            if activity:
+                activity.preparing()
             ensured_ctx = await ensure_active_account(attempt, model=model_path)
             effective_ctx = auth_manager.resolve_pinned_context(client) or (
                 ensured_ctx
@@ -153,6 +157,8 @@ async def _do_generate_content(
             )
             request_ctx = prepared.ctx or effective_ctx
             auth_manager.current_prepared = prepared
+            if activity:
+                activity.sent()
             output = await client.generate_content(
                 model=normalized.model, prepared=prepared
             )
@@ -166,6 +172,17 @@ async def _do_generate_content(
                     f"Gemini 4 non-streaming response ended without a terminal finish_reason (got {raw_fr!r})"
                 )
             final_fr = to_gemini_finish_reason(raw_fr)
+            cand = output.candidates[0] if output.candidates else None
+            if activity:
+                if cand:
+                    activity.tool_count = sum(
+                        part.kind in ("function_call", "executable_code")
+                        for part in cand.parts
+                    )
+                    activity.source_count = max(
+                        activity.source_count, len(cand.sources)
+                    )
+                activity.completed(final_fr, output.usage)
             record_request_rotator_event(
                 "success",
                 model=normalized.model,
@@ -199,7 +216,6 @@ async def _do_generate_content(
                 pt,
                 ct,
             )
-            cand = output.candidates[0] if output.candidates else None
             return GeminiGenerateContentResponse(
                 candidates=[
                     GeminiCandidateResponse(
@@ -219,6 +235,8 @@ async def _do_generate_content(
             )
         except Exception as exc:
             last_error = exc
+            if activity:
+                activity.end_attempt(exc)
             if isinstance(exc, AuthError) and not isinstance(
                 exc,
                 (
@@ -280,24 +298,51 @@ def _build_gemini_streaming_response(
     )
 
 
+async def generate_content_result(
+    model_path: str,
+    req: GeminiGenerateContentRequest,
+    client: AIStudioClient,
+) -> GeminiGenerateContentResponse:
+    """Wait for a structured result without starting an HTTP keepalive stream."""
+    activity = GenerationActivity.for_request(model_path, req, stream=False)
+    try:
+        with activity.observe():
+            result = await _do_generate_content(model_path, req, client, activity)
+    except asyncio.CancelledError:
+        activity.finish("aborted")
+        raise
+    except Exception:
+        activity.finish("error")
+        raise
+    activity.received("complete")
+    usage = result.usageMetadata
+    activity.finish("success", usage.candidatesTokenCount if usage else None)
+    return result
+
+
 async def handle_gemini_generate_content(
     model_path: str,
     req: GeminiGenerateContentRequest,
     client: AIStudioClient,
     *,
     stream: bool,
-):
+) -> GeminiGenerateContentResponse | StreamingResponse:
+    """Adapt a generation to the public HTTP response, including slow requests."""
     if stream:
         return _build_gemini_streaming_response(
             client=client, req=req, model_path=model_path
         )
-    gen_task = asyncio.create_task(_do_generate_content(model_path, req, client))
+    gen_task = asyncio.create_task(generate_content_result(model_path, req, client))
     try:
         return await asyncio.wait_for(asyncio.shield(gen_task), timeout=10.0)
     except asyncio.CancelledError:
         await close_generation_task(gen_task)
         raise
     except TimeoutError:
+        # A task deadline and the HTTP heartbeat timer both raise TimeoutError.
+        if gen_task.done() and isinstance(exc := gen_task.exception(), TimeoutError):
+            code, message, _ = classify_gemini_error_payload(exc)
+            raise HTTPException(code, detail={"message": message}) from exc
         logger.info(
             "非流式请求耗时超过 10s，激活 HTTP 换行保活流: model=%s", model_path
         )
@@ -310,21 +355,14 @@ async def handle_gemini_generate_content(
                         await asyncio.wait_for(asyncio.shield(gen_task), timeout=10.0)
                         break
                     except TimeoutError:
-                        yield b"\n"
+                        if not gen_task.done():
+                            yield b"\n"
                 res = await gen_task
                 yield res.model_dump_json(by_alias=True, exclude_none=True).encode(
                     "utf-8"
                 )
             except Exception as exc:
-                code, msg, status_str = classify_gemini_error_payload(exc)
-                err_payload = {
-                    "error": {
-                        "code": code,
-                        "message": msg,
-                        "status": status_str,
-                    }
-                }
-                yield json.dumps(err_payload, ensure_ascii=False).encode("utf-8")
+                yield format_json_error(exc).encode("utf-8")
             finally:
                 await close_generation_task(gen_task)
 
@@ -370,6 +408,7 @@ __all__ = [
     "Auth403RetryManager",
     "classify_gemini_error_payload",
     "clean_upstream_error_message",
+    "generate_content_result",
     "handle_attempt_exception",
     "handle_gemini_count_tokens",
     "handle_gemini_decisions",

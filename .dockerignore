@@ -1,6 +1,9 @@
 # Git
 .git
 .gitignore
+.github/
+.omx/
+pg.js
 
 # IDE
 .vscode
@@ -21,7 +24,10 @@ build
 
 # Environment (use .env.example as reference, mount .env at runtime)
 .env
-.env.local
+.env.*
+**/.env
+**/.env.*
+/config.yaml
 
 # Logs
 *.log
@@ -41,6 +47,8 @@ waa-signer/bin/
 waa-signer/.deps/
 web/node_modules/
 web/dist/
+web/*.tsbuildinfo
+src/aistudio_api/static/
 
 # Documentation
 docs/

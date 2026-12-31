@@ -1,9 +1,9 @@
 # aistudio-api
 
 <p align="center">
-  <a href="https://github.com/DeconstructedCube/aistudio-api"><img src="https://img.shields.io/badge/API-Gemini%20v1beta-4285F4?style=flat-square&logo=google" alt="Gemini API"></a>
-  <a href="https://hub.docker.com/r/bedrockblock/aistudio-api"><img src="https://img.shields.io/badge/Docker-bedrockblock%2Faistudio--api-2496ED?style=flat-square&logo=docker" alt="Docker Hub"></a>
-  <a href="https://deepwiki.com/DeconstructedCube/aistudio-api"><img src="https://img.shields.io/badge/DeepWiki-Docs-5B68E4?style=flat-square" alt="DeepWiki"></a>
+  <a href="https://github.com/monster-fire/aistudio-api"><img src="https://img.shields.io/badge/API-Gemini%20v1beta-4285F4?style=flat-square&logo=google" alt="Gemini API"></a>
+  <a href="https://github.com/monster-fire/aistudio-api/pkgs/container/aistudio-api"><img src="https://img.shields.io/badge/GHCR-monster--fire%2Faistudio--api-2496ED?style=flat-square&logo=docker" alt="GHCR"></a>
+  <a href="https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml"><img src="https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml/badge.svg" alt="Docker"></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/Framework-FastAPI-009688?style=flat-square&logo=fastapi" alt="FastAPI"></a>
   <a href="https://vuejs.org/"><img src="https://img.shields.io/badge/Frontend-Vue%203%20%2B%20Vite-4FC08D?style=flat-square&logo=vuedotjs" alt="Vue 3"></a>
   <a href="https://docs.astral.sh/uv/"><img src="https://img.shields.io/badge/Python-3.11%2B%20%7C%20uv-261230?style=flat-square&logo=python" alt="Python uv"></a>
@@ -104,7 +104,7 @@ Open Termux and run:
 
 ```bash
 pkg update -y && pkg install -y git
-git clone https://github.com/DeconstructedCube/aistudio-api.git
+git clone https://github.com/monster-fire/aistudio-api.git
 cd aistudio-api
 bash install.sh
 bash start.sh
@@ -124,7 +124,7 @@ Recommended: [Git](https://git-scm.com/) installed (or download and extract the 
 Double-click **`install.bat`** (or run `.\install.bat`) to set up dependencies and compile `waa-signer.exe` automatically, then double-click **`start.bat`** (or run `.\start.bat`) to launch:
 
 ```bat
-git clone https://github.com/DeconstructedCube/aistudio-api.git
+git clone https://github.com/monster-fire/aistudio-api.git
 cd aistudio-api
 .\install.bat
 .\start.bat
@@ -137,7 +137,7 @@ Open **`http://localhost:8080`** in your browser to access the Web Console.
 ### Linux / macOS
 
 ```bash
-git clone https://github.com/DeconstructedCube/aistudio-api.git
+git clone https://github.com/monster-fire/aistudio-api.git
 cd aistudio-api
 bash install.sh
 bash start.sh
@@ -160,14 +160,25 @@ docker run -d \
   --restart unless-stopped \
   -p 8080:8080 \
   -v aistudio-api-data:/app/data \
-  ghcr.io/deconstructedcube/aistudio-api:latest
+  ghcr.io/monster-fire/aistudio-api:latest
 ```
-Or run with Docker Compose:
+
+From the repository root, you can also pull and start the published image with Docker Compose.
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.deploy.yml up -d --pull always
 ```
+
+Set `AISTUDIO_IMAGE_TAG=v1.2.3` in `.env` to pin a published version. The default is `latest`. To build from local source, use `docker compose up -d --build`.
+
 Open **`http://localhost:8080`** in your browser to access the Web Console.
+
+#### Publishing with GitHub Actions
+
+- Pull requests run checks based on changed paths. Pushes to `master`, `main` and version tags such as `v1.2.3` trigger the [Docker workflow](https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml). It runs the full CI suite and checks container health and the admin page on AMD64 with external networking disabled before publishing `linux/amd64` and `linux/arm64` images.
+- The workflow publishes to `ghcr.io/<owner>/<repository>` using the built-in `GITHUB_TOKEN`. Each release includes `sha-<short-commit>` and the branch or version tag. Only the default branch updates `latest`. For anonymous pulls, make the package public in GitHub Packages after its first release.
+- To publish manually, select Docker under Actions, choose the default branch and click Run workflow. Running CI separately only runs checks.
+- To also publish to Docker Hub, set the Actions repository variable `DOCKERHUB_REPO` (e.g. `username/aistudio-api`) and the Actions secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Leave the variable unset for GHCR only.
 
 ---
 
@@ -227,9 +238,28 @@ Open `http://localhost:8080` in your browser to access the Web Console.
 | `AISTUDIO_TIMEZONE` | string | Auto | Wire protocol timezone (`America/Los_Angeles` by default) |
 | `AISTUDIO_LOCALE` | string | `en-US` | Browser profile locale (also reads `WAA_LOCALE`) |
 | `AISTUDIO_DISABLE_IPC_TRANSPORT` | bool | `false` | Disable `waa-signer` `rpc.send` transport and force pooled Python `httpx` HTTP/2 |
+| `AISTUDIO_H2_MAX_SILENT_PINGS` | int | `16` | Maximum consecutive PINGs on an idle HTTPX HTTP/2 connection, one every 25 seconds. Zero disables PINGs while keeping the read timeout |
+| `AISTUDIO_CACHE_REPLAY` | bool | `false` | Enable replay after a disconnect when API keys are configured. Closing a client can still consume quota |
 | `AISTUDIO_DUMP_REQUESTS` | bool | `false` | Dump API request/response exchanges to console logs (also reads `DEBUG=1` / `AISTUDIO_DEBUG=1`) |
 | `AISTUDIO_DUMP_FILE` | bool | `false` | Dump request/response exchanges to individual disk files (also reads `AISTUDIO_DUMP_TO_FILE`) |
 | `AISTUDIO_DUMP_DIR` | string | `dumps/` | Target directory for dumped exchange files |
+
+### Generation progress and replay
+
+With auto-refresh enabled, the visible `/logs` page updates preparation, waiting, thinking and output timings every two seconds. The progress endpoint keeps active generations and the last 50 completed entries in memory, without prompts or responses. Existing history and dump settings still apply. Set `AISTUDIO_WEB_PASSWORD` to protect the dashboard.
+
+Expand a request to see each attempt's duration and error category, the finish reason, image input, tool calls and source counts. Use the request ID to find related history. Generation and delivery have separate states. A completed send or replay means the server finished sending the response. It cannot confirm that the client read it.
+
+Output tokens include visible text and reasoning. Cache hits and tool usage appear separately. The average rate includes the upstream wait. The streaming generation rate uses the change in cumulative output tokens and appears only after at least two increasing samples at least 100 ms apart.
+
+With `AISTUDIO_CACHE_REPLAY=1`, retry a disconnected `generateContent` or `streamGenerateContent` request on `v1` or `v1beta` within 120 seconds using the same API key, path and request content. When clients share an API key, assign each generation a unique `Idempotency-Key` and reuse it on retries. Send `X-Aistudio-Replay: off` to opt out for one request.
+
+- A response with `X-Aistudio-Replay: hit` replays from the beginning and continues live. Clear any partial output first. A `miss` starts a generation. Identical connected requests run independently.
+- If the upstream request has started, the server can continue receiving output after a disconnect. This may consume quota. Each process allows four such background requests by default. On `/logs`, administrators can stop a single task or set the limit to 1–16. Lowering the limit only affects new background tasks. Disabling background receipt stops those tasks and keeps completed responses available for replay.
+- Disabling replay or clearing the cache stops background tasks and drops cached data. Connected clients continue receiving output. A completed send, generation failure or expiry also releases the buffer. Each process holds up to 16 entries, 16 MiB of body data and 8192 frames per entry, 64 MiB of body data in total. Over-limit responses still reach connected clients without replay.
+- Dashboard changes and cached responses are local to the current process. Restarting restores startup settings and clears the cache. Route retries to the same process.
+
+Streams request uncompressed upstream data to reduce buffering, which may increase bandwidth. Upstream timeouts return `504 DEADLINE_EXCEEDED`. Once headers are sent, the SSE or JSON error body carries the code. Model lists are cached for ten minutes. After expiry the service serves the previous list while refreshing in the background and waits at least 30 seconds before automatically retrying a failed refresh.
 
 ---
 
@@ -415,6 +445,8 @@ bash waa-signer/build.sh --test
 ---
 
 ## Credits & Acknowledgments
+
+This repository builds on [DeconstructedCube/aistudio-api](https://github.com/DeconstructedCube/aistudio-api).
 
 During reverse engineering, attestation protocol analysis, and gateway implementation, this project referenced and built upon the following open-source projects and community works:
 

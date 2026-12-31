@@ -5,7 +5,9 @@ from __future__ import annotations
 import time
 
 from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict, Field
 
+from aistudio_api.api.replay import replay_store
 from aistudio_api.api.response_models import (
     AccountBreakdownItem,
     HealthResponse,
@@ -13,9 +15,21 @@ from aistudio_api.api.response_models import (
     StatsResponse,
     StatsTotalsResponse,
 )
+from aistudio_api.application.request_activity import (
+    activity_snapshot,
+    clear_recent_activity,
+)
 
 public_router = APIRouter()
 protected_router = APIRouter()
+
+
+class ReplaySettingsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool | None = None
+    keep_receiving: bool | None = None
+    max_detached: int | None = Field(default=None, ge=1, le=16)
 
 
 def health_response() -> HealthResponse:
@@ -129,6 +143,33 @@ async def stats():
     return stats_response()
 
 
+@protected_router.get("/api/call-activity")
+async def list_call_activity() -> dict[str, object]:
+    return {**activity_snapshot(), "replay": replay_store.snapshot()}
+
+
+@protected_router.patch("/api/replay")
+async def configure_replay(req: ReplaySettingsPatch) -> dict[str, object]:
+    """Apply replay limits to this process only."""
+    await replay_store.configure(
+        enabled=req.enabled,
+        keep_receiving=req.keep_receiving,
+        max_detached=req.max_detached,
+    )
+    return replay_store.snapshot()
+
+
+@protected_router.delete("/api/replay")
+async def clear_replay() -> dict[str, int]:
+    return {"cleared": await replay_store.clear()}
+
+
+@protected_router.delete("/api/call-activity/{activity_id}")
+async def cancel_background_generation(activity_id: str) -> dict[str, bool]:
+    """Cancel only a disconnected replay producer, never an attached request."""
+    return {"cancelled": await replay_store.cancel_detached(activity_id)}
+
+
 @protected_router.get("/api/call-records")
 async def list_call_records(
     limit: int = 50,
@@ -157,4 +198,5 @@ async def clear_call_records() -> dict[str, object]:
     from aistudio_api.application.call_history import call_history_store
 
     cleared = call_history_store.clear(persist=True)
+    clear_recent_activity()
     return {"ok": True, "cleared": cleared}

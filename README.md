@@ -1,9 +1,9 @@
 # aistudio-api
 
 <p align="center">
-  <a href="https://github.com/DeconstructedCube/aistudio-api"><img src="https://img.shields.io/badge/API-Gemini%20v1beta-4285F4?style=flat-square&logo=google" alt="Gemini API"></a>
-  <a href="https://hub.docker.com/r/bedrockblock/aistudio-api"><img src="https://img.shields.io/badge/Docker-bedrockblock%2Faistudio--api-2496ED?style=flat-square&logo=docker" alt="Docker Hub"></a>
-  <a href="https://deepwiki.com/DeconstructedCube/aistudio-api"><img src="https://img.shields.io/badge/DeepWiki-Docs-5B68E4?style=flat-square" alt="DeepWiki"></a>
+  <a href="https://github.com/monster-fire/aistudio-api"><img src="https://img.shields.io/badge/API-Gemini%20v1beta-4285F4?style=flat-square&logo=google" alt="Gemini API"></a>
+  <a href="https://github.com/monster-fire/aistudio-api/pkgs/container/aistudio-api"><img src="https://img.shields.io/badge/GHCR-monster--fire%2Faistudio--api-2496ED?style=flat-square&logo=docker" alt="GHCR"></a>
+  <a href="https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml"><img src="https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml/badge.svg" alt="Docker"></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/Framework-FastAPI-009688?style=flat-square&logo=fastapi" alt="FastAPI"></a>
   <a href="https://vuejs.org/"><img src="https://img.shields.io/badge/Frontend-Vue%203%20%2B%20Vite-4FC08D?style=flat-square&logo=vuedotjs" alt="Vue 3"></a>
   <a href="https://docs.astral.sh/uv/"><img src="https://img.shields.io/badge/Python-3.11%2B%20%7C%20uv-261230?style=flat-square&logo=python" alt="Python uv"></a>
@@ -104,7 +104,7 @@
 
 ```bash
 pkg update -y && pkg install -y git
-git clone https://github.com/DeconstructedCube/aistudio-api.git
+git clone https://github.com/monster-fire/aistudio-api.git
 cd aistudio-api
 bash install.sh
 bash start.sh
@@ -124,7 +124,7 @@ bash start.sh
 双击根目录 **`install.bat`**（或在终端执行 `.\install.bat`）即可全自动完成依赖与本地 `waa-signer.exe` 编译；完成后双击 **`start.bat`**（或执行 `.\start.bat`）启动服务。
 
 ```bat
-git clone https://github.com/DeconstructedCube/aistudio-api.git
+git clone https://github.com/monster-fire/aistudio-api.git
 cd aistudio-api
 .\install.bat
 .\start.bat
@@ -137,7 +137,7 @@ cd aistudio-api
 ### Linux / macOS
 
 ```bash
-git clone https://github.com/DeconstructedCube/aistudio-api.git
+git clone https://github.com/monster-fire/aistudio-api.git
 cd aistudio-api
 bash install.sh
 bash start.sh
@@ -160,14 +160,25 @@ docker run -d \
   --restart unless-stopped \
   -p 8080:8080 \
   -v aistudio-api-data:/app/data \
-  ghcr.io/deconstructedcube/aistudio-api:latest
+  ghcr.io/monster-fire/aistudio-api:latest
 ```
-使用 Docker Compose 启动：
+
+也可以在项目根目录使用 Docker Compose 拉取并启动预构建镜像。
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.deploy.yml up -d --pull always
 ```
+
+在 `.env` 中设置 `AISTUDIO_IMAGE_TAG=v1.2.3` 可固定到已发布的版本，默认使用 `latest`。从本地源码构建仍使用 `docker compose up -d --build`。
+
 启动后访问 **`http://localhost:8080`**（或服务器 IP 端口）进入管理控制台。
+
+#### GitHub Actions 自动发布
+
+- PR 按改动范围运行检查。推送到 `master`、`main` 或推送 `v1.2.3` 这样的版本标签时，[Docker 工作流](https://github.com/monster-fire/aistudio-api/actions/workflows/docker.yml)先运行完整 CI，再启动隔离的 AMD64 容器检查健康状态和管理页面。通过后发布 `linux/amd64` 和 `linux/arm64` 镜像。
+- 默认发布到 `ghcr.io/<仓库所有者>/<仓库名>`，使用内置 `GITHUB_TOKEN`。每次发布包含 `sha-<短提交号>` 和分支名或版本标签。只有默认分支更新 `latest`。首次发布后如需匿名拉取，请将 GitHub Packages 中的镜像可见性设为 Public。
+- 手动发布时，在 Actions 中选择 Docker，选中主分支并点击 Run workflow。单独运行 CI 仅执行检查。
+- 同步到 Docker Hub 时，在仓库的 Actions 变量中设置 `DOCKERHUB_REPO`（如 `用户名/aistudio-api`），在 Actions Secrets 中设置 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`。不设置该变量即可只发布到 GHCR。
 
 ---
 
@@ -228,9 +239,29 @@ docker compose up -d
 | `AISTUDIO_TIMEZONE` | string | 自动探测 | Wire 协议交互时区（默认 `America/Los_Angeles`） |
 | `AISTUDIO_LOCALE` | string | `en-US` | 浏览器环境语言（亦兼容 `WAA_LOCALE`） |
 | `AISTUDIO_DISABLE_IPC_TRANSPORT` | bool | `false` | 设非空时禁用 `waa-signer` 的 `rpc.send` 代发，强制走 Python `httpx` HTTP/2 连接池 |
+| `AISTUDIO_H2_MAX_SILENT_PINGS` | int | `16` | HTTPX 的 HTTP/2 连接静默期间最多连续发送的 PING 数，每 25 秒一次。设为 0 关闭 PING，保留原读取超时 |
+| `AISTUDIO_CACHE_REPLAY` | bool | `false` | 配置 API Key 后可启用断线回放。主动关闭客户端也可能使生成继续消耗额度 |
 | `AISTUDIO_DUMP_REQUESTS` | bool | `false` | 是否在终端转储每次 API 交互报文详情（亦兼容 `DEBUG=1` / `AISTUDIO_DEBUG=1`） |
 | `AISTUDIO_DUMP_FILE` | bool | `false` | 是否将请求与响应报文详情落盘保存（亦兼容 `AISTUDIO_DUMP_TO_FILE`） |
 | `AISTUDIO_DUMP_DIR` | string | `dumps/` | 报文转储保存目录 |
+
+### 生成进度与断线回放
+
+在 `/logs` 查看生成进度。页面可见且开启自动刷新时，每 2 秒更新准备、等待、思考和输出耗时。进度接口只保存运行中和最近结束的 50 条生成记录，不保存提示词或回答。历史调用记录和报文转储沿用原有设置。建议配置 `AISTUDIO_WEB_PASSWORD` 保护管理面板。
+
+展开请求可查看每次尝试的耗时及错误分类、结束原因、图片输入、工具调用和搜索来源，并按请求 ID 查找历史记录。生成状态和发送状态分开显示。“已发送”和“已回放”表示服务端已完成发送，无法确认客户端是否读取。
+
+输出 Token 包含正文和思考，缓存命中和工具用量单列。均速包含等待上游的时间。流式生成速率根据上游累计输出 Token 的增量计算，至少需要两次递增的有效采样，间隔不小于 100 毫秒。采样不足时不显示。
+
+开启 `AISTUDIO_CACHE_REPLAY=1` 后，`v1` 和 `v1beta` 的 `generateContent`、`streamGenerateContent` 支持断线后 120 秒内重试。使用同一个 API Key、路径和请求内容重发即可。共用 API Key 时，建议每次新生成设置独立的 `Idempotency-Key`，重试时复用该值。请求头 `X-Aistudio-Replay: off` 可单次关闭回放。
+
+- 响应头 `X-Aistudio-Replay: hit` 表示从头回放并接收后续内容，客户端应清除已显示的片段。`miss` 表示新建任务。仍在连接的相同请求独立生成。
+- 上游请求发出后断线，服务端默认继续接收，可能继续消耗额度。每个进程默认最多同时续收 4 个请求。管理员可在 `/logs` 停止单个任务，或将上限调至 1–16。调低上限只影响新增续收任务。关闭续收会停止正在续收的任务，已完成的缓存仍可回放。
+- 关闭回放或清理缓存会停止后台续收并丢弃缓存，在线请求继续输出。正常发送完成、生成失败或回放过期后也会释放缓存。每个进程最多 16 项，响应体单项上限 16 MiB、总计 64 MiB，每项最多 8192 帧。超限仍正常输出，但无法回放。
+- 面板调整和缓存只在当前进程生效。重启后恢复启动配置并清空缓存。多进程部署需将重试路由到同一进程。
+
+流式请求向上游指定不压缩以减少缓冲，可能增加流量。上游超时返回 `504 DEADLINE_EXCEEDED`，已经发出响应头时由 SSE 或 JSON 错误体报告。模型目录缓存 10 分钟，过期后先返回已有目录并在后台刷新，刷新失败后至少等待 30 秒再自动重试。
+
 ---
 
 ## API 调用示例
@@ -416,6 +447,8 @@ bash waa-signer/build.sh --test
 ---
 
 ## 借物表与致谢 (Credits & Acknowledgments)
+
+本仓库基于 [DeconstructedCube/aistudio-api](https://github.com/DeconstructedCube/aistudio-api) 继续开发。
 
 本项目在逆向工程、签名算法与协议实现过程中，参考并借鉴了以下优秀的开源项目与社区成果，在此致以诚挚的感谢：
 

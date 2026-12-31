@@ -32,6 +32,7 @@ from aistudio_api.infrastructure.gateway.client import AIStudioClient
 from aistudio_api.infrastructure.utils.logger import get_logger
 
 from .dependencies import get_client
+from .replay import deliver, replay_scope
 from .schemas import (
     GeminiCountTokensRequest,
     GeminiCreateDecisionRequest,
@@ -65,20 +66,27 @@ async def generate_content(
     model_path: str,
     req: GeminiGenerateContentRequest,
     client: AIStudioClient = Depends(get_client),
+    scope: bytes | None = Depends(replay_scope),
 ):
     logger.debug("收到 generateContent 请求: model=%s", model_path)
     expanded_req, cached_tokens = _expand_cached_request(req)
-    res = await handle_gemini_generate_content(
-        model_path, expanded_req, client, stream=False
-    )
-    if (
-        cached_tokens is not None
-        and isinstance(res, GeminiGenerateContentResponse)
-        and res.usageMetadata is not None
-        and res.usageMetadata.cachedContentTokenCount is None
-    ):
-        res.usageMetadata.cachedContentTokenCount = cached_tokens
-    return res
+
+    async def generate() -> GeminiGenerateContentResponse | StreamingResponse:
+        res = await handle_gemini_generate_content(
+            model_path, expanded_req, client, stream=False
+        )
+        if (
+            cached_tokens is not None
+            and isinstance(res, GeminiGenerateContentResponse)
+            and res.usageMetadata is not None
+            and res.usageMetadata.cachedContentTokenCount is None
+        ):
+            res.usageMetadata.cachedContentTokenCount = cached_tokens
+        return res
+
+    # Keep the explicit cachedContent reference in the replay key. Expanding
+    # it would collide with inline context and change token accounting.
+    return await deliver(scope, req, generate)
 
 
 @router.post("/v1beta/{model_path:path}:streamGenerateContent")
@@ -87,11 +95,16 @@ async def stream_generate_content(
     model_path: str,
     req: GeminiGenerateContentRequest,
     client: AIStudioClient = Depends(get_client),
+    scope: bytes | None = Depends(replay_scope),
 ):
     logger.debug("收到 streamGenerateContent 请求: model=%s", model_path)
     expanded_req, _ = _expand_cached_request(req)
-    return await handle_gemini_generate_content(
-        model_path, expanded_req, client, stream=True
+    return await deliver(
+        scope,
+        req,
+        lambda: handle_gemini_generate_content(
+            model_path, expanded_req, client, stream=True
+        ),
     )
 
 

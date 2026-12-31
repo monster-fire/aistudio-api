@@ -49,6 +49,8 @@ Thumbs.db
 *.swo
 .ai_memory
 .antigravitycli
+/.omx/
+/pg.js
 
 # Frontend dependencies & builds
 node_modules/

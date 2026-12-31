@@ -283,6 +283,7 @@ class Settings:
     api_keys: frozenset[str] = frozenset()
     accounts_dir: str = os.getenv("AISTUDIO_ACCOUNTS_DIR", "")
     persist_stats: bool = _load_bool_env("AISTUDIO_PERSIST_STATS", default=True)
+    cache_replay: bool = _load_bool_env("AISTUDIO_CACHE_REPLAY", default=False)
     persist_rotator: bool = _load_bool_env("AISTUDIO_PERSIST_ROTATOR", default=True)
     dump_requests: bool = _load_dump_requests_env()
     dump_to_file: bool = _load_dump_to_file_env()

@@ -45,7 +45,69 @@ export interface UpdateApiKeyRequest {
   name: string
 }
 
-export interface CallRecordItem {
+export interface ReplayStatus {
+  enabled: boolean
+  keep_receiving: boolean
+  max_detached: number
+  entries: number
+  max_entries: number
+  bytes: number
+  total_bytes: number
+  entry_bytes: number
+  detached: number
+  pending: number
+  ttl_seconds: number
+  available: boolean
+}
+
+export type ReplayUpdate = Partial<Pick<ReplayStatus, 'enabled' | 'keep_receiving' | 'max_detached'>>
+
+// 旧的调用记录没有请求级指标。
+export interface RequestDetails {
+  request_id?: string
+  generation_tokens_per_second?: number | null
+  tool_count?: number
+  source_count?: number
+  has_image?: boolean
+  tool_tokens?: number | null
+  finish_reason?: string | null
+  attempt_details?: {
+    attempt: number
+    duration_ms: number
+    reason: string | null
+  }[]
+}
+
+export interface CallActivity extends RequestDetails {
+  id: string
+  model: string
+  stream: boolean
+  status: 'active' | 'success' | 'error' | 'aborted'
+  phase: 'preparing' | 'waiting' | 'thinking' | 'generating' | 'finished'
+  started_at: string
+  elapsed_ms: number
+  attempts: number
+  upstream_ms: number | null
+  first_token_ms: number | null
+  first_token_kind: 'thinking' | 'body' | 'other' | 'complete' | null
+  first_body_ms: number | null
+  output_tokens: number | null
+  tokens_per_second: number | null
+  detached: boolean
+  delivery_status?: 'sending' | 'receiving' | 'pending' | 'replaying' | 'replayed' | 'delivered'
+    | 'expired' | 'cancelled' | 'failed' | 'cleared' | null
+  delivery_reason?: string | null
+  expires_in_seconds?: number | null
+  replay_count?: number
+}
+
+export interface CallActivitySnapshot {
+  active: number
+  items: CallActivity[]
+  replay?: ReplayStatus
+}
+
+export interface CallRecordItem extends RequestDetails {
   id: string
   timestamp: string
   endpoint: string
@@ -64,7 +126,6 @@ export interface CallRecordItem {
   reasoning_tokens: number
   cached_tokens: number
   total_tokens: number
-  finish_reason?: string | null
   error_message: string
   cooldown_seconds?: number | null
   limit_unit: string

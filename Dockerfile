@@ -1,5 +1,5 @@
 # Stage 0: Build Web Admin SPA with Bun
-FROM oven/bun:1-slim AS web-builder
+FROM --platform=$BUILDPLATFORM oven/bun:1-slim AS web-builder
 
 WORKDIR /build/web
 COPY web/package.json web/bun.lock ./
@@ -33,7 +33,6 @@ FROM python:3.11-slim-bookworm
 # Set environment variables
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     AISTUDIO_DATA_DIR=/app/data \
     AISTUDIO_CONFIG_FILE=/app/data/config.yaml
@@ -46,12 +45,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Copy package metadata and source for single-source dependency installation
-COPY pyproject.toml main.py ./
+COPY pyproject.toml README.md main.py ./
 COPY src/ src/
-COPY --from=web-builder /build/src/aistudio_api/static/ /app/src/aistudio_api/static/
 
-# Install Python runtime dependencies from pyproject.toml (single source of truth)
-RUN pip install --no-cache-dir .
+# Keep frontend rebuilds independent of the Python installation.
+RUN --mount=type=cache,target=/root/.cache/pip pip install .
+COPY --from=web-builder /build/src/aistudio_api/static/ /app/src/aistudio_api/static/
 
 # Copy precompiled native WAA signer service from builder stage
 COPY --from=signer-builder /build/waa-signer/bin/waa-signer /app/waa-signer/bin/waa-signer

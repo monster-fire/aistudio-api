@@ -49,6 +49,14 @@ def merge_continuation_usage(
     if current is None:
         return prev
     merged = dict(current)
+    for field in ("prompt_tokens", "cached_tokens", "tool_tokens"):
+        if current.get(field) is None and prev.get(field) is not None:
+            merged[field] = prev[field]
+    if (
+        merged.get("prompt_tokens") == prev.get("prompt_tokens")
+        and merged.get("prompt_tokens_details") is None
+    ):
+        merged["prompt_tokens_details"] = prev.get("prompt_tokens_details")
     prev_details = prev.get("completion_tokens_details")
     curr_details = current.get("completion_tokens_details")
     prev_vis = (
@@ -81,6 +89,14 @@ def merge_continuation_usage(
     raw_total = current.get("total_tokens")
     if isinstance(raw_total, int) and not isinstance(raw_total, bool):
         merged["total_tokens"] = raw_total + prev_vis + prev_reas
+    elif current.get("prompt_tokens") is None:
+        # Output-only rounds omit the prompt and cannot derive their own total.
+        previous_total = prev.get("total_tokens")
+        prompt = prev.get("prompt_tokens")
+        if isinstance(previous_total, int):
+            merged["total_tokens"] = previous_total + curr_vis + curr_reas
+        elif isinstance(prompt, int):
+            merged["total_tokens"] = prompt + total_vis + total_reas
     return merged
 
 

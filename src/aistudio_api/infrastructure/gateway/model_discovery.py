@@ -33,6 +33,8 @@ from .model_wire_parser import (
 
 logger = get_logger("model_discovery")
 
+_REFRESH_RETRY_SECONDS = 30
+
 __all__ = [
     "ModelDiscoveryService",
     "model_discovery",
@@ -48,6 +50,9 @@ class ModelDiscoveryService:
         self._cached_by_id: dict[str, dict[str, object]] = {}
         self._last_fetched_at: float = 0.0
         self._is_fallback: bool = False
+        self._retry_after = 0.0
+        self._revision = 0
+        self._refresh_task: asyncio.Task[None] | None = None
         self._quota_family_map: dict[str, str] = {}
         self._quota_family_members: dict[str, tuple[str, ...]] = {}
         self._lock = asyncio.Lock()
@@ -78,12 +83,23 @@ class ModelDiscoveryService:
         return self._http_client
 
     async def close(self) -> None:
+        task = self._refresh_task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self._refresh_task = None
         if self._http_client is not None and not self._http_client.is_closed:
             await self._http_client.aclose()
             self._http_client = None
 
     def invalidate_cache(self) -> None:
         """Clear cached upstream model list so next discovery uses updated account/tier."""
+        self._revision += 1
+        if self._refresh_task is not None and not self._refresh_task.done():
+            self._refresh_task.cancel()
+        self._cached_models = []
+        self._cached_by_id = {}
+        self._retry_after = 0.0
         self._last_fetched_at = 0.0
         self._is_fallback = False
 
@@ -95,133 +111,155 @@ class ModelDiscoveryService:
         auth_user: str = "0",
         session: GatewaySession | None = None,
     ) -> list[dict[str, object]]:
-        """获取可用模型列表。"""
-        now = time.time()
-        if (
-            not force_refresh
-            and not self._is_fallback
-            and self._cached_models
-            and (now - self._last_fetched_at < self._cache_ttl)
-        ):
-            return self._cached_models
-
-        async with self._lock:
-            # 双重检查
-            if (
-                not force_refresh
-                and not self._is_fallback
-                and self._cached_models
-                and (time.time() - self._last_fetched_at < self._cache_ttl)
-            ):
-                return self._cached_models
-            candidates: list[tuple[dict[str, str], str, str]] = []
+        """首次查询和强制刷新等待结果，普通过期查询立即返回旧目录。"""
+        # 定向查询不读写共享模型目录，也不更新其配额分组。
+        if cookies is not None:
             if cookies:
-                candidates.append((cookies, auth_user, "Free"))
-            else:
                 try:
-                    from aistudio_api.infrastructure.account.account_store import (
-                        AccountStore,
-                    )
-
-                    store = AccountStore()
-                    seen_tiers: set[str] = set()
-                    active = store.get_active_account()
-                    ordered = [active] if active and active.enabled else []
-                    for acc in store.list_accounts():
-                        if acc.enabled and (not active or acc.id != active.id):
-                            ordered.append(acc)
-                    for acc in ordered:
-                        if acc is None:
-                            continue
-                        t_key = (getattr(acc, "tier", "Free") or "Free").strip()
-                        if t_key in seen_tiers and len(candidates) >= 1:
-                            continue
-                        apath = store.get_auth_path_optional(
-                            acc.id, require_exists=True
-                        )
-                        if not apath:
-                            continue
-                        cdict = load_cookies_from_auth_file(apath)
-                        if cdict:
-                            seen_tiers.add(t_key)
-                            candidates.append((cdict, acc.auth_user or "0", t_key))
+                    models = await self._fetch_via_http(cookies, auth_user)
+                    if models:
+                        return models
                 except Exception as exc:
-                    logger.debug("扫描账号凭据用于模型发现失败: %s", exc)
-                if not candidates:
-                    auth_file = (
-                        getattr(session, "_auth_file", None)
-                        if session is not None
-                        else None
-                    )
-                    if auth_file:
-                        cdict = load_cookies_from_auth_file(auth_file)
-                        if cdict:
-                            eff_u = (
-                                session.get_current_auth_user()
-                                if session is not None
-                                and hasattr(session, "get_current_auth_user")
-                                else auth_user
-                            )
-                            eff_t = (
-                                session.get_current_tier()
-                                if session is not None
-                                and hasattr(session, "get_current_tier")
-                                else "Free"
-                            )
-                            candidates.append((cdict, eff_u, eff_t))
+                    logger.debug("定向拉取模型列表失败: %s", exc)
+            return [dict(m) for m in _FALLBACK_MODELS]
 
-            if candidates:
-                merged_by_id: dict[str, dict[str, object]] = {}
-                first_quota_cred: tuple[dict[str, str], str, str] | None = None
+        if force_refresh or not self._cached_models:
+            await self._refresh(self._revision, auth_user, session)
+            return self._cached_models or [dict(m) for m in _FALLBACK_MODELS]
 
-                async def _fetch_candidate(
-                    cdict: dict[str, str], u_idx: str, tier_val: str
-                ) -> tuple[tuple[dict[str, str], str, str], list[dict[str, object]]]:
-                    try:
-                        return (
-                            (cdict, u_idx, tier_val),
-                            await self._fetch_via_http(cdict, u_idx, tier=tier_val),
-                        )
-                    except Exception as e:
-                        logger.debug("拉取模型列表失败 (tier=%s): %s", tier_val, e)
-                        return (cdict, u_idx, tier_val), []
+        now = time.monotonic()
+        stale = self._is_fallback or now - self._last_fetched_at >= self._cache_ttl
+        if (
+            stale
+            and now >= self._retry_after
+            and not self._lock.locked()
+            and (self._refresh_task is None or self._refresh_task.done())
+        ):
+            self._refresh_task = asyncio.create_task(
+                self._refresh(self._revision, auth_user, session)
+            )
+        return self._cached_models
 
-                batch_results = await asyncio.gather(
-                    *(_fetch_candidate(c, u, t) for c, u, t in candidates)
-                )
-                for cred, fetched in batch_results:
-                    if not fetched:
-                        continue
-                    if first_quota_cred is None:
-                        first_quota_cred = cred
-                    for m in fetched:
-                        mid = str(m.get("id") or "")
-                        if mid and mid not in merged_by_id:
-                            merged_by_id[mid] = m
-                if merged_by_id:
-                    models = list(merged_by_id.values())
-                    self._cached_models = models
-                    self._rebuild_model_index()
-                    self._last_fetched_at = time.time()
-                    self._is_fallback = False
-                    logger.info("已更新上游模型列表: count=%d", len(models))
-                    if first_quota_cred is not None:
-                        try:
-                            await self._fetch_quota_models_via_http(
-                                first_quota_cred[0],
-                                first_quota_cred[1],
-                                tier=first_quota_cred[2],
-                            )
-                        except Exception as qe:
-                            logger.debug("拉取配额分组列表失败: %s", qe)
-                    return models
-            if not self._cached_models:
-                self._cached_models = [dict(m) for m in _FALLBACK_MODELS]
+    async def _refresh(
+        self, revision: int, auth_user: str, session: GatewaySession | None
+    ) -> None:
+        async with self._lock:
+            # 排队时已有刷新完成或收到显式失效，不重复发起请求。
+            if revision != self._revision:
+                return
+            try:
+                models = await self._discover(auth_user, session, revision)
+            except Exception as exc:
+                logger.debug("刷新模型目录失败: %s", exc)
+                models = []
+            if revision != self._revision:
+                return
+            self._revision += 1
+            if models:
+                self._cached_models = models
                 self._rebuild_model_index()
-                self._last_fetched_at = time.time()
-                self._is_fallback = True
+                self._last_fetched_at = time.monotonic()
+                self._retry_after = 0.0
+                self._is_fallback = False
+                logger.info("已更新上游模型列表: count=%d", len(models))
+            else:
+                self._retry_after = time.monotonic() + _REFRESH_RETRY_SECONDS
+                if not self._cached_models:
+                    self._cached_models = [dict(m) for m in _FALLBACK_MODELS]
+                    self._rebuild_model_index()
+                    self._is_fallback = True
 
-            return self._cached_models
+    async def _discover(
+        self, auth_user: str, session: GatewaySession | None, revision: int
+    ) -> list[dict[str, object]]:
+        candidates: list[tuple[dict[str, str], str, str]] = []
+        try:
+            from aistudio_api.infrastructure.account.account_store import (
+                AccountStore,
+            )
+
+            store = AccountStore()
+            seen_tiers: set[str] = set()
+            active = store.get_active_account()
+            ordered = [active] if active and active.enabled else []
+            for acc in store.list_accounts():
+                if acc.enabled and (not active or acc.id != active.id):
+                    ordered.append(acc)
+            for acc in ordered:
+                if acc is None:
+                    continue
+                t_key = (getattr(acc, "tier", "Free") or "Free").strip()
+                if t_key in seen_tiers and len(candidates) >= 1:
+                    continue
+                apath = store.get_auth_path_optional(acc.id, require_exists=True)
+                if not apath:
+                    continue
+                cdict = load_cookies_from_auth_file(apath)
+                if cdict:
+                    seen_tiers.add(t_key)
+                    candidates.append((cdict, acc.auth_user or "0", t_key))
+        except Exception as exc:
+            logger.debug("扫描账号凭据用于模型发现失败: %s", exc)
+        if not candidates:
+            auth_file = (
+                getattr(session, "_auth_file", None) if session is not None else None
+            )
+            if auth_file:
+                cdict = load_cookies_from_auth_file(auth_file)
+                if cdict:
+                    eff_u = (
+                        session.get_current_auth_user()
+                        if session is not None
+                        and hasattr(session, "get_current_auth_user")
+                        else auth_user
+                    )
+                    eff_t = (
+                        session.get_current_tier()
+                        if session is not None and hasattr(session, "get_current_tier")
+                        else "Free"
+                    )
+                    candidates.append((cdict, eff_u, eff_t))
+
+        if candidates:
+            merged_by_id: dict[str, dict[str, object]] = {}
+            first_quota_cred: tuple[dict[str, str], str, str] | None = None
+
+            async def _fetch_candidate(
+                cdict: dict[str, str], u_idx: str, tier_val: str
+            ) -> tuple[tuple[dict[str, str], str, str], list[dict[str, object]]]:
+                try:
+                    return (
+                        (cdict, u_idx, tier_val),
+                        await self._fetch_via_http(cdict, u_idx, tier=tier_val),
+                    )
+                except Exception as e:
+                    logger.debug("拉取模型列表失败 (tier=%s): %s", tier_val, e)
+                    return (cdict, u_idx, tier_val), []
+
+            batch_results = await asyncio.gather(
+                *(_fetch_candidate(c, u, t) for c, u, t in candidates)
+            )
+            for cred, fetched in batch_results:
+                if not fetched:
+                    continue
+                if first_quota_cred is None:
+                    first_quota_cred = cred
+                for m in fetched:
+                    mid = str(m.get("id") or "")
+                    if mid and mid not in merged_by_id:
+                        merged_by_id[mid] = m
+            if merged_by_id and revision == self._revision:
+                if first_quota_cred is not None:
+                    try:
+                        await self._fetch_quota_models_via_http(
+                            first_quota_cred[0],
+                            first_quota_cred[1],
+                            tier=first_quota_cred[2],
+                        )
+                    except Exception as qe:
+                        logger.debug("拉取配额分组列表失败: %s", qe)
+                return list(merged_by_id.values())
+        return []
 
     async def get_model_by_id(
         self, model_id: str, session: GatewaySession | None = None
@@ -389,8 +427,9 @@ class ModelDiscoveryService:
         )
         url = "https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService/ListQuotaModels"
         client = self._get_http_client()
+        revision = self._revision
         resp = await client.post(url, headers=headers, content="[]")
-        if resp.status_code == 200:
+        if resp.status_code == 200 and revision == self._revision:
             return self._parse_quota_models(resp.json())
         return {}
 

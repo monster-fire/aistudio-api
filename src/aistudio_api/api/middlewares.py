@@ -9,8 +9,10 @@ from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import FileResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from aistudio_api.api.state import runtime_state
+from aistudio_api.application.request_activity import Delivery, current_delivery
 from aistudio_api.infrastructure.utils.logger import (
     dump_request_exchange,
     get_current_request_account,
@@ -21,6 +23,48 @@ from aistudio_api.infrastructure.utils.logger import (
 )
 
 logger = get_logger("server")
+
+
+class GenerationDeliveryMiddleware:
+    """Observe the final ASGI send without buffering or changing the response."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].endswith(
+            (":generateContent", ":streamGenerateContent")
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        # Replay producers bind their own Delivery which can outlive this socket.
+        delivery = Delivery()
+        token = current_delivery.set(delivery)
+        disconnected = False
+        sent = False
+
+        async def watch_disconnect() -> Message:
+            nonlocal disconnected
+            message = await receive()
+            if message["type"] == "http.disconnect" and not sent:
+                disconnected = True
+            return message
+
+        async def watch_send(message: Message) -> None:
+            nonlocal sent
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                sent = True
+
+        try:
+            await self.app(scope, watch_disconnect, watch_send)
+        finally:
+            current_delivery.reset(token)
+            if disconnected or not sent:
+                delivery.status = "cancelled"
+            else:
+                delivery.status = "delivered" if delivery.succeeded else "failed"
 
 
 def safe_log_path(path: str) -> str:

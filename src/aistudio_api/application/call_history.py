@@ -9,10 +9,11 @@ import threading
 import time
 import uuid
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from aistudio_api.application.request_activity import AttemptDetail, current_activity
 from aistudio_api.config import resolve_call_history_file, settings
 from aistudio_api.infrastructure.utils.common import atomic_write_text
 from aistudio_api.infrastructure.utils.logger import get_logger
@@ -50,6 +51,13 @@ class CallRecord:
     limit_unit: str = ""
     limit_value: int | None = None
     dimension: str = ""
+    request_id: str = ""
+    attempt_details: list[AttemptDetail] = field(default_factory=list)
+    has_image: bool = False
+    tool_count: int = 0
+    source_count: int = 0
+    tool_tokens: int | None = None
+    generation_tokens_per_second: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -88,8 +96,27 @@ class CallRecord:
             except (TypeError, ValueError):
                 return None
 
+        record_id = str(raw.get("id") or uuid.uuid4().hex[:12])
+        attempts = raw.get("attempt_details")
         return cls(
-            id=str(raw.get("id") or uuid.uuid4().hex[:12]),
+            id=record_id,
+            request_id=str(raw.get("request_id") or record_id),
+            attempt_details=[
+                AttemptDetail(
+                    _as_int(item.get("attempt")),
+                    _as_float(item.get("duration_ms")),
+                    str(item["reason"]) if item.get("reason") else None,
+                )
+                for item in (attempts if isinstance(attempts, list) else [])
+                if isinstance(item, dict)
+            ],
+            has_image=raw.get("has_image") is True,
+            tool_count=_as_int(raw.get("tool_count")),
+            source_count=_as_int(raw.get("source_count")),
+            tool_tokens=_as_opt_int(raw.get("tool_tokens")),
+            generation_tokens_per_second=_as_opt_float(
+                raw.get("generation_tokens_per_second")
+            ),
             timestamp=str(raw.get("timestamp") or datetime.now(UTC).isoformat()),
             endpoint=str(raw.get("endpoint") or "generateContent"),
             model=str(raw.get("model") or ""),
@@ -276,8 +303,21 @@ class CallHistoryStore:
                 tt = pt + ct
 
         clean_model = model.removeprefix("models/")
+        activity = current_activity.get()
+        # Each history row has its own key, including multiple attempts on the same generation.
+        record_id = uuid.uuid4().hex[:12]
+        tool_tokens = usage.get("tool_tokens") if usage else None
         rec = CallRecord(
-            id=uuid.uuid4().hex[:12],
+            id=record_id,
+            request_id=activity.id if activity else record_id,
+            attempt_details=list(activity.attempt_details) if activity else [],
+            has_image=bool(activity and activity.has_image),
+            tool_count=activity.tool_count if activity else 0,
+            source_count=activity.source_count if activity else 0,
+            tool_tokens=tool_tokens if isinstance(tool_tokens, int) else None,
+            generation_tokens_per_second=activity.generation_tokens_per_second
+            if activity
+            else None,
             timestamp=datetime.now(UTC).isoformat(),
             endpoint=endpoint,
             model=clean_model,
@@ -304,6 +344,8 @@ class CallHistoryStore:
         )
         with self._lock:
             self._records.append(rec)
+            if not settings.persist_stats:
+                return rec
             self._pending_append.append(rec)
             self._dirty_count += 1
         self._schedule_save(immediate=status in ("rate_limited", "error"))
@@ -349,6 +391,8 @@ class CallHistoryStore:
             if norm_search:
                 hay = " ".join(
                     (
+                        rec.id,
+                        rec.request_id,
                         rec.model,
                         rec.account_id,
                         rec.account_name,

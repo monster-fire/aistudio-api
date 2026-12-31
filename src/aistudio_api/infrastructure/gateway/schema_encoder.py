@@ -78,6 +78,39 @@ def _preprocess_schema(schema: dict[str, object]) -> dict[str, object]:
     return resolved if isinstance(resolved, dict) else schema
 
 
+def _normalize_nullable_union(schema: dict[str, object]) -> dict[str, object]:
+    """Encode a null alternative as nullable, never as a synthetic object branch."""
+    for key in ("anyOf", "any_of", "oneOf", "one_of"):
+        choices = schema.get(key)
+        if not isinstance(choices, list):
+            continue
+        branches = [
+            branch
+            for branch in choices
+            if not (
+                isinstance(branch, dict)
+                and str(branch.get("type", "")).lower() == "null"
+            )
+        ]
+        if not branches or len(branches) == len(choices):
+            continue
+        schema = schema.copy()
+        schema.setdefault("nullable", True)
+        if (
+            len(branches) == 1
+            and isinstance(branches[0], dict)
+            and not (
+                (schema.keys() & branches[0].keys())
+                - {"description", "title", "nullable"}
+            )
+        ):
+            del schema[key]
+            schema = {**branches[0], **schema}
+        else:
+            schema[key] = branches
+    return schema
+
+
 def _resolve_schema_type_code(schema: dict[str, object]) -> tuple[int, str, bool]:
     raw_type = schema.get("type")
     is_nullable = False
@@ -112,14 +145,14 @@ def _resolve_schema_type_code(schema: dict[str, object]) -> tuple[int, str, bool
             and isinstance(schema["enum"], (list, tuple))
             and schema["enum"]
         ):
-            all_types = {type(x) for x in schema["enum"]}
+            all_types = {type(x) for x in schema["enum"] if x is not None}
             if all_types == {str}:
                 schema_type = "string"
             elif all_types == {bool}:
                 schema_type = "boolean"
             elif all_types == {int}:
                 schema_type = "integer"
-            elif all_types <= {int, float}:
+            elif all_types and all_types <= {int, float}:
                 schema_type = "number"
         elif any(
             k in schema
@@ -171,6 +204,11 @@ def _encode_schema_combiners(
         ]
 
     any_of = schema.get("anyOf") or schema.get("any_of")
+    raw_type = schema.get("type")
+    if not any_of and isinstance(raw_type, list):
+        types = [t for t in raw_type if isinstance(t, str) and t.lower() != "null"]
+        if len(types) > 1:
+            any_of = [dict[str, object](type=choice) for choice in types]
     if isinstance(any_of, list) and any_of:
         wire[SchemaIndex.ANY_OF] = [
             encode_schema_to_wire(
@@ -207,6 +245,7 @@ def encode_schema_to_wire(
 ) -> list[object]:
     if "$defs" in schema or "definitions" in schema:
         schema = _preprocess_schema(schema)
+    schema = _normalize_nullable_union(schema)
     type_code, schema_type, is_nullable = _resolve_schema_type_code(schema)
     wire = JspbArray([type_code])
 
@@ -218,16 +257,20 @@ def encode_schema_to_wire(
     if isinstance(desc, str) and desc:
         wire[SchemaIndex.DESCRIPTION] = desc
 
+    enum_vals = schema.get("enum")
+    if not enum_vals and "const" in schema:
+        enum_vals = [schema["const"]]
+    if isinstance(enum_vals, (list, tuple)) and enum_vals:
+        is_nullable = is_nullable or None in enum_vals
+        values = list(dict.fromkeys(str(x) for x in enum_vals if x is not None))
+        if values:
+            wire[SchemaIndex.ENUM] = values
+
     nullable = schema.get("nullable")
     if isinstance(nullable, bool):
         wire[SchemaIndex.NULLABLE] = nullable
     elif is_nullable:
         wire[SchemaIndex.NULLABLE] = True
-    enum_vals = schema.get("enum")
-    if not enum_vals and "const" in schema:
-        enum_vals = [schema["const"]]
-    if isinstance(enum_vals, (list, tuple)) and enum_vals:
-        wire[SchemaIndex.ENUM] = [str(x) for x in enum_vals]
     items = schema.get("items")
     if schema_type == "array" or items is not None:
         if isinstance(items, dict):

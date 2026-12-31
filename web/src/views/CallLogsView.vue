@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import CallRecordRow from '@/components/logs/CallRecordRow.vue'
 import CallLogsSummaryCards from '@/components/logs/CallLogsSummaryCards.vue'
 import CallLogsToolbar from '@/components/logs/CallLogsToolbar.vue'
 import CallLogsPagination from '@/components/logs/CallLogsPagination.vue'
+import CallActivityPanel from '@/components/logs/CallActivityPanel.vue'
+import CallReplayPanel from '@/components/logs/CallReplayPanel.vue'
 import { useCallRecords } from '@/components/logs/useCallRecords.ts'
 
 const {
@@ -18,31 +21,66 @@ const {
   expandedIds,
   data,
   toggleExpand,
-  fetchRecords,
+  activity,
+  activityFailed,
+  replayBusy,
+  updateReplay,
+  clearReplay,
+  findRequest,
+  cancelDetached,
+  refreshAll,
   handleClear,
   prevPage,
   nextPage,
 } = useCallRecords()
+
+const history = ref<HTMLElement>()
+function showHistory(id: string) {
+  findRequest(id)
+  history.value?.scrollIntoView({ block: 'start' })
+}
 </script>
 
 <template>
   <div class="space-y-6">
     <CallLogsSummaryCards :summary="data.summary" />
 
-    <CallLogsToolbar
-      v-model:status-filter="statusFilter"
-      v-model:model-filter="modelFilter"
-      v-model:account-filter="accountFilter"
-      v-model:search-query="searchQuery"
-      v-model:auto-refresh="autoRefresh"
-      :loading="loading"
-      :clearing="clearing"
-      :total="data.total"
-      :models="data.models"
-      :accounts="data.accounts"
-      @refresh="fetchRecords()"
-      @clear="handleClear"
-    />
+    <div class="rounded-2xl border border-gray-200/80 bg-white shadow-xs">
+      <CallActivityPanel
+        :snapshot="activity"
+        :failed="activityFailed"
+        :paused="!autoRefresh"
+        @cancel="cancelDetached"
+        @find="showHistory"
+      />
+      <CallReplayPanel
+        v-if="activity?.replay"
+        :replay="activity.replay"
+        :busy="replayBusy"
+        @update="updateReplay"
+        @clear="clearReplay"
+      />
+    </div>
+
+    <div
+      ref="history"
+      class="scroll-mt-20"
+    >
+      <CallLogsToolbar
+        v-model:status-filter="statusFilter"
+        v-model:model-filter="modelFilter"
+        v-model:account-filter="accountFilter"
+        v-model:search-query="searchQuery"
+        v-model:auto-refresh="autoRefresh"
+        :loading="loading"
+        :clearing="clearing"
+        :total="data.total"
+        :models="data.models"
+        :accounts="data.accounts"
+        @refresh="refreshAll()"
+        @clear="handleClear"
+      />
+    </div>
 
     <!-- Records Table -->
     <div class="bg-white border border-gray-200/80 rounded-2xl shadow-xs overflow-hidden">
@@ -51,7 +89,7 @@ const {
           <thead>
             <tr class="bg-gray-50/70 border-b border-gray-100 text-xs font-semibold text-gray-500 uppercase tracking-wider">
               <th class="py-3 px-3 w-8" />
-              <th class="py-3 px-3">
+              <th class="hidden md:table-cell py-3 px-3">
                 时间
               </th>
               <th class="py-3 px-3">
@@ -60,16 +98,16 @@ const {
               <th class="py-3 px-3">
                 模型 / 接口
               </th>
-              <th class="py-3 px-3">
+              <th class="hidden md:table-cell py-3 px-3">
                 账号
               </th>
-              <th class="py-3 px-3 text-right">
+              <th class="hidden md:table-cell py-3 px-3 text-right">
                 Tokens
               </th>
               <th class="py-3 px-3 text-right">
                 耗时
               </th>
-              <th class="py-3 px-4">
+              <th class="hidden md:table-cell py-3 px-4">
                 摘要 / 错误原因
               </th>
             </tr>

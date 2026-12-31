@@ -32,6 +32,7 @@ from aistudio_api.application.chat_service import (
     normalize_gemini_request,
 )
 from aistudio_api.application.error_classifier import to_gemini_finish_reason
+from aistudio_api.application.request_activity import GenerationActivity
 from aistudio_api.application.retry_context import (
     RecordEventFn,
     SwitchAccountFn,
@@ -50,7 +51,7 @@ from aistudio_api.domain.errors import (
     SessionExpiredError,
     TransportError,
 )
-from aistudio_api.domain.models import ThoughtSignatureEvent
+from aistudio_api.domain.models import CandidatePart, ThoughtSignatureEvent
 from aistudio_api.infrastructure.config import is_gemini4_model
 from aistudio_api.infrastructure.gateway.client import AIStudioClient
 from aistudio_api.infrastructure.gateway.session import SessionContext
@@ -140,11 +141,12 @@ class _StreamAttemptState:
 async def _iter_single_stream_attempt(
     *,
     events: AsyncGenerator[tuple[str, object | None], None],
+    activity: GenerationActivity,
     normalized: NormalizedGeminiRequest,
     state: _StreamAttemptState,
     stream_start_time: float,
 ) -> AsyncGenerator[str, None]:
-    async for event_type, text in iter_events_with_keepalive(events):
+    async for event_type, text in events:
         if event_type == "_keepalive":
             yield ": keepalive\n\n"
             continue
@@ -193,6 +195,16 @@ async def _iter_single_stream_attempt(
             function_name_map=normalized.function_name_map,
         )
         if chunk:
+            if event_type == "tool_calls" and isinstance(text, list):
+                activity.tool_count += sum(isinstance(call, dict) for call in text)
+            elif isinstance(text, CandidatePart) and text.kind == "executable_code":
+                activity.tool_count += 1
+            kind = (
+                "thinking"
+                if event_type in ("thinking", "reasoning_images")
+                else event_type
+            )
+            activity.received(kind if kind in ("thinking", "body") else "other")
             state.sig_buffer.consume()
             if not state.has_yielded_data:
                 state.ttft_ms = (time.perf_counter() - stream_start_time) * 1000
@@ -283,7 +295,9 @@ def build_gemini_streaming_response(
     normalize_fn = normalize_request_fn or normalize_gemini_request
     handle_exc_fn = handle_exception_fn or handle_attempt_exception
 
-    async def stream_with_retries() -> AsyncGenerator[str, None]:
+    async def stream_with_retries(
+        activity: GenerationActivity,
+    ) -> AsyncGenerator[str, None]:
         normalized: NormalizedGeminiRequest | None = None
         request_ctx: SessionContext | None = None
         stream_start_time = time.perf_counter()
@@ -306,6 +320,7 @@ def build_gemini_streaming_response(
                 attempt_start = time.perf_counter()
                 inflight_acc_id: str | None = None
                 try:
+                    activity.preparing()
                     ensured_ctx = await ensure_fn(stream_attempt, model=model_path)  # type: ignore[misc]
                     effective_ctx = auth_manager.resolve_pinned_context(client) or (
                         ensured_ctx
@@ -327,17 +342,26 @@ def build_gemini_streaming_response(
                     )
                     request_ctx = prepared.ctx or effective_ctx
                     auth_manager.current_prepared = prepared
-                    async with aclosing(
-                        client.stream_generate_content(
-                            model=normalized.model, prepared=prepared
-                        )
-                    ) as events:
-                        async for chunk in _iter_single_stream_attempt(
-                            events=events,
-                            normalized=normalized,
-                            state=state,
-                            stream_start_time=stream_start_time,
-                        ):
+                    activity.sent()
+                    # Close the pending keepalive read before closing its upstream.
+                    async with (
+                        aclosing(
+                            client.stream_generate_content(
+                                model=normalized.model, prepared=prepared
+                            )
+                        ) as events,
+                        aclosing(iter_events_with_keepalive(events)) as live_events,
+                        aclosing(
+                            _iter_single_stream_attempt(
+                                events=live_events,
+                                activity=activity,
+                                normalized=normalized,
+                                state=state,
+                                stream_start_time=stream_start_time,
+                            )
+                        ) as chunks,
+                    ):
+                        async for chunk in chunks:
                             yield chunk
                     if (
                         is_gemini4_model(normalized.model)
@@ -351,6 +375,7 @@ def build_gemini_streaming_response(
                     break
                 except Exception as exc:
                     last_stream_error = exc
+                    activity.end_attempt(exc)
                     if (
                         isinstance(exc, AuthError)
                         and not isinstance(
@@ -396,6 +421,7 @@ def build_gemini_streaming_response(
 
             if not stream_completed and last_stream_error is not None:
                 raise last_stream_error
+            activity.completed(state.final_finish_reason, state.final_usage)
             target_model = _record_stream_success(
                 normalized=normalized,
                 model_path=model_path,
@@ -404,18 +430,35 @@ def build_gemini_streaming_response(
                 stream_start_time=stream_start_time,
                 record_event=record_fn,
             )
-            yield format_sse_usage(
+            final_event = format_sse_usage(
                 state.final_usage,
                 finish_reason=state.final_finish_reason,
                 model_version=target_model,
                 response_id=state.latest_response_id,
             )
+            tokens = (state.final_usage or {}).get("completion_tokens")
+            activity.finish("success", tokens if isinstance(tokens, int) else None)
+            yield final_event
         except Exception as exc:
+            activity.finish("error")
             logger.warning("流式生成异常: model=%s, error=%s", model_path, exc)
             yield format_sse_error(exc)
+        finally:
+            activity.finish("aborted")
+
+    async def monitored_stream() -> AsyncGenerator[str, None]:
+        activity = GenerationActivity.for_request(model_path, req, stream=True)
+        async with aclosing(stream_with_retries(activity)) as chunks:
+            while True:
+                # Each anext may be awaited from a different task or context.
+                with activity.observe():
+                    chunk = await anext(chunks, None)
+                if chunk is None:
+                    break
+                yield chunk
 
     return RequestStreamingResponse(
-        stream_with_retries(),
+        monitored_stream(),
         media_type="text/event-stream",
     )
 

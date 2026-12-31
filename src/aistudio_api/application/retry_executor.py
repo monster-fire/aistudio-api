@@ -11,6 +11,7 @@ from aistudio_api.application import account_orchestrator
 from aistudio_api.application.error_classifier import (
     SHORT_RATE_LIMIT_COOLDOWN_SECONDS,
     active_account_cooldown_remaining,
+    classify_transport_error,
     clean_upstream_error_message,
     is_daily_quota_message,
 )
@@ -35,7 +36,6 @@ from aistudio_api.domain.errors import (
     UsageLimitExceeded,
     is_quota_counting_503_payload,
     is_transient_rpc_error,
-    is_transport_error,
     parse_quota_error_info,
 )
 from aistudio_api.infrastructure.account import account_prober, credential_cache
@@ -420,6 +420,8 @@ async def _handle_rate_limit(
 async def _handle_transport_error(
     exc: Exception,
     *,
+    http_status: int,
+    message: str,
     attempt: int,
     max_retries: int,
     target_model: str,
@@ -442,11 +444,12 @@ async def _handle_transport_error(
         if await do_switch(model=target_model, failed_account_id=failed_id):
             logger.info("已切换账号重试 (%d/%d)", attempt + 1, max_retries)
             return True
-    logger.warning("上游传输中断 (502): %s", exc)
+    logger.warning("上游传输中断 (%d): %s", http_status, message)
     _record_and_raise(
         exc,
         model=target_model,
-        http_status=502,
+        http_status=http_status,
+        message=message,
         error_type="upstream_error",
         request_ctx=request_ctx,
         endpoint=endpoint,
@@ -687,9 +690,12 @@ async def handle_attempt_exception(
         )
         return True
 
-    if is_transport_error(exc):
+    if transport_error := classify_transport_error(exc):
+        http_status, message, _ = transport_error
         return await _handle_transport_error(
             exc,
+            http_status=http_status,
+            message=message,
             attempt=attempt,
             max_retries=max_retries,
             target_model=target_model,

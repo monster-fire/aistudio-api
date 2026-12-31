@@ -22,8 +22,7 @@ def supports_long_output_capability(model: str | None) -> bool:
     except Exception:
         pass
     return any(
-        token in clean
-        for token in ("carbon", "hydrogen", "helium", "neon", "gemini-4")
+        token in clean for token in ("carbon", "hydrogen", "helium", "neon", "gemini-4")
     )
 
 

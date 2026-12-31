@@ -190,23 +190,18 @@ def format_sse_usage(
     return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
 
 
+def format_json_error(exc: Exception) -> str:
+    """Return a Gemini error body after the HTTP status has been committed."""
+    code, msg, status_str = classify_gemini_error_payload(exc)
+    return json.dumps(
+        {"error": {"code": code, "message": msg, "status": status_str}},
+        ensure_ascii=False,
+    )
+
+
 def format_sse_error(exc: Exception) -> str:
     """Format exception into standard Gemini SSE error chunk."""
-    code, msg, status_str = classify_gemini_error_payload(exc)
-    return (
-        "data: "
-        + json.dumps(
-            {
-                "error": {
-                    "code": code,
-                    "message": msg,
-                    "status": status_str,
-                }
-            },
-            ensure_ascii=False,
-        )
-        + "\n\n"
-    )
+    return f"data: {format_json_error(exc)}\n\n"
 
 
 async def iter_events_with_keepalive(

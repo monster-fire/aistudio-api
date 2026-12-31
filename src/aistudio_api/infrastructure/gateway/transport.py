@@ -15,7 +15,7 @@ from collections.abc import AsyncGenerator
 import httpx
 
 from aistudio_api.config import settings
-from aistudio_api.domain.errors import TransportError
+from aistudio_api.domain.errors import TransportError, TransportTimeout
 from aistudio_api.infrastructure.account.benefit_tier import get_tier_header_value
 from aistudio_api.infrastructure.account.cookie_codec import filter_minimal_cookies
 from aistudio_api.infrastructure.account.credential_cache import (
@@ -49,6 +49,12 @@ logger = get_logger("transport")
 __all__ = [
     "HTTPStreamTransport",
 ]
+
+
+def _check_ipc_deadline(message: str) -> None:
+    # The subprocess returns Go errors as text. Match only concrete deadline errors.
+    if message.rstrip().endswith(("context deadline exceeded", "i/o timeout")):
+        raise TransportTimeout(message)
 
 
 class HTTPStreamTransport:
@@ -242,6 +248,7 @@ class HTTPStreamTransport:
             )
             if not data.get("ok"):
                 err_msg = str(data.get("error") or "IPC rpc.send failed")
+                _check_ipc_deadline(err_msg)
                 raise TransportError(f"HTTP request failed: {err_msg}")
             raw_sc = data.get("setCookie")
             if isinstance(raw_sc, list):
@@ -329,6 +336,9 @@ class HTTPStreamTransport:
         expected_cookie_id: str | None = None,
     ) -> AsyncGenerator[tuple[str, object], None]:
         """Stream HTTP response chunks directly."""
+        # Avoid upstream compression buffering small chunks on either transport.
+        headers = headers.copy()
+        merge_header_case_insensitive(headers, "Accept-Encoding", "identity")
         # 必须在网络等待前捕获 Cookie 与代际，不能用响应到达后的新凭据回填。
         request_cookies = (
             cookies if cookies is not None else (_get_auth_cookies(auth_file) or {})
@@ -373,11 +383,16 @@ class HTTPStreamTransport:
                                 yield ("chunk", base64.b64decode(raw_chunk))
                     elif ev_type == "error" or not ev.get("ok", True):
                         err_msg = str(ev.get("error") or "IPC stream failed")
+                        _check_ipc_deadline(err_msg)
                         yield ("error", err_msg)
                         return
                     elif ev_type == "done":
                         return
             except Exception as exc:
+                if isinstance(exc, (TimeoutError, TransportTimeout)) or isinstance(
+                    exc.__cause__, TimeoutError
+                ):
+                    raise
                 err_detail = (
                     f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
                 )
@@ -441,6 +456,8 @@ class HTTPStreamTransport:
                 self.proxy_url or "none",
                 err_detail,
             )
+            if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+                raise TransportError(f"Streaming request failed: {err_detail}") from exc
             yield ("error", err_detail)
         finally:
             try:

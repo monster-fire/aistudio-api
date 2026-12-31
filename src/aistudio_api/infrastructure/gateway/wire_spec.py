@@ -135,6 +135,18 @@ class JspbArray(list):
 
 WIRE_FINISH_REASON_CONTINUING = 22
 
+# GenerateContentResponse → first candidate → grounding metadata → chunks.
+WIRE_FIRST_CANDIDATE_SOURCES_PATH = (0, 0, 7, 1)
+WIRE_CHUNK_USAGE_INDEX = 2
+
+WIRE_USAGE_PROMPT_TOKENS = 0
+WIRE_USAGE_VISIBLE_COMPLETION = 1
+WIRE_USAGE_TOTAL_TOKENS = 2
+WIRE_USAGE_CACHED_TOKENS = 3
+WIRE_USAGE_PROMPT_DETAILS = 4
+WIRE_USAGE_TOOL_TOKENS = 7
+WIRE_USAGE_REASONING_TOKENS = 9
+
 
 class CreateDecisionIndex(IntEnum):
     """Indexes in the top-level MakerSuiteService/CreateDecision request array."""

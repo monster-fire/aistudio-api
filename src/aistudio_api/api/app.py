@@ -36,9 +36,11 @@ from aistudio_api.infrastructure.waa import daemon as waa_daemon
 
 from .dependencies import require_api_key, require_web_auth
 from .middlewares import (
+    GenerationDeliveryMiddleware,
     logging_and_dump_middleware,
     spa_navigation_middleware as _spa_navigation_middleware,
 )
+from .replay import replay_store
 from .routes_accounts import router as accounts_router
 from .routes_gemini import router as gemini_router
 from .routes_live import router as live_router
@@ -97,6 +99,7 @@ async def lifespan(_app: FastAPI):
 
     yield
     logger.info("正在关闭服务")
+    await replay_store.close()
     bg_tasks: list[asyncio.Task[object]] = [
         t for t in (tier_task, rotate_task) if t and not t.done()
     ]
@@ -220,6 +223,9 @@ async def spa_navigation_middleware(request: Request, call_next):
     return await _spa_navigation_middleware(
         request, call_next, index_html_path=index_html_path
     )
+
+
+app.add_middleware(GenerationDeliveryMiddleware)
 
 
 @app.get("/")

@@ -268,7 +268,7 @@ async def handle_gemini_predict_long_running(
                     # Fallback: try regular generateContent with VIDEO modality
                     from aistudio_api.api.schemas import GeminiGenerateContentRequest
                     from aistudio_api.application.api_service_gemini import (
-                        handle_gemini_generate_content,
+                        generate_content_result,
                     )
 
                     gem_req = GeminiGenerateContentRequest.model_validate(
@@ -284,10 +284,8 @@ async def handle_gemini_predict_long_running(
                             },
                         }
                     )
-                    resp = await handle_gemini_generate_content(
-                        norm_model, gem_req, client, stream=False
-                    )
-                    dumped = resp.model_dump(mode="json", exclude_none=True)  # type: ignore[union-attr]
+                    resp = await generate_content_result(norm_model, gem_req, client)
+                    dumped = resp.model_dump(mode="json", exclude_none=True)
                     cands = dumped.get("candidates") or []
                     found = False
                     if cands and isinstance(cands[0], dict):

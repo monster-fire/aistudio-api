@@ -6,6 +6,8 @@ import json
 import re
 from collections.abc import Generator
 
+from aistudio_api.domain.errors import TransportError, raise_for_rpc_status
+from aistudio_api.domain.jspb_utils import normalize_sparse_jspb
 from aistudio_api.infrastructure.gateway.wire_parser import (
     WIRE_RESPONSE_ID_INDEX,
     parse_response_chunk,
@@ -15,6 +17,7 @@ from aistudio_api.infrastructure.gateway.wire_usage_parser import parse_chunk_us
 XSSI_PREFIX = ")]}'"
 
 _TRAILING_JUNK = " \t\r\n,"
+_MAX_STATUS_CHARS = 65536
 _INCOMPLETE_UNICODE_RE = re.compile(r"\\u[0-9a-fA-F]{0,3}$")
 
 _CONTROL_ESCAPES = {
@@ -155,9 +158,13 @@ class IncrementalJSONStreamParser:
     `)]}'\\n[[ [candidate, finish_reason], null, usage, ..., response_id ]]`
     顶层包裹数组为深度 1，中间批次数组为深度 2，内部独立的每个分块为深度 3。
     因此本状态机在深度到达 3 时标记分块起始，退回深度 2 时切出完整 chunk 并反序列化。
+    RPC 错误只识别直接状态和末尾状态槽，状态详情不应被当成普通分块。
     """
 
     def __init__(self) -> None:
+        self._reset()
+
+    def _reset(self) -> None:
         self.buffer: str = ""
         self.depth: int = 0
         self.in_string: bool = False
@@ -165,6 +172,11 @@ class IncrementalJSONStreamParser:
         self.chunk_start: int | None = None
         self.preamble_skipped: bool = False
         self._pos: int = 0
+        self._object_depth = 0
+        self._after_batch = False
+        self._check_status = False
+        self._status_depth = 0
+        self._pending_status: object = None
 
     @staticmethod
     def _parse_chunk(chunk_str: str) -> object | None:
@@ -220,17 +232,56 @@ class IncrementalJSONStreamParser:
                 continue
 
             ch = buf[pos]
+            if self._check_status and not ch.isspace():
+                self._check_status = False
+                if ch in "0123456789":
+                    # A numeric first field distinguishes a status from a batch.
+                    self._status_depth = self.depth
+                    self.chunk_start = pos
             if ch == '"':
                 self.in_string = True
                 pos += 1
                 continue
-            if ch == "[":
+            if ch == "{":
+                self._object_depth += 1
+            elif ch == "}" and self._object_depth:
+                self._object_depth -= 1
+            elif self._object_depth:
+                # Arrays inside JSON objects are never protocol frames.
+                pos += 1
+                continue
+            elif ch == "," and self.depth == 1 and not self._status_depth:
+                self._after_batch = True
+                self._pending_status = None
+            elif ch == "[":
                 self.depth += 1
-                if self.depth == 3 and self.chunk_start is None:
+                if self.depth == 1:
+                    self._after_batch = False
+                    self._check_status = True
+                elif self.depth == 2 and self._after_batch and not self._status_depth:
+                    self._check_status = True
+                elif self.depth == 3 and self.chunk_start is None:
                     self.chunk_start = pos
             elif ch == "]":
                 self.depth -= 1
-                if self.depth == 2 and self.chunk_start is not None:
+                if self._status_depth and self.depth == self._status_depth - 1:
+                    assert self.chunk_start is not None
+                    if pos - self.chunk_start > _MAX_STATUS_CHARS:
+                        raise TransportError("oversized upstream RPC status")
+                    raw_status = "[" + buf[self.chunk_start : pos + 1]
+                    self._pending_status = self._parse_chunk(
+                        normalize_sparse_jspb(raw_status)
+                    )
+                    self.chunk_start = None
+                    self._status_depth = 0
+                if self.depth == 0 and self._pending_status is not None:
+                    raise_for_rpc_status(self._pending_status)
+                    self._pending_status = None
+                if (
+                    self.depth == 2
+                    and self.chunk_start is not None
+                    and not self._status_depth
+                ):
                     chunk_str = buf[self.chunk_start : pos + 1]
                     parsed = self._parse_chunk(chunk_str)
                     self.chunk_start = None
@@ -249,6 +300,12 @@ class IncrementalJSONStreamParser:
                     continue
             pos += 1
 
+        if (
+            self._status_depth
+            and self.chunk_start is not None
+            and pos - self.chunk_start > _MAX_STATUS_CHARS
+        ):
+            raise TransportError("oversized upstream RPC status")
         if self.chunk_start is None and pos >= 65536:
             self.buffer = buf[pos:]
             self._pos = 0
@@ -258,14 +315,14 @@ class IncrementalJSONStreamParser:
     def finish(self) -> Generator[list[object], None, None]:
         """流结束：把缓冲区里最后一个不完整的分块修复后交出去，防止丢字/丢finish/丢usage。"""
         fragment = ""
-        if self.chunk_start is not None:
+        if self.chunk_start is not None and not self._status_depth:
             fragment = self.buffer[self.chunk_start :]
-        self.buffer = ""
-        self._pos = 0
-        self.chunk_start = None
-        self.depth = 0
-        self.in_string = False
-        self.escape = False
+        status = self._pending_status
+        incomplete_status = self._status_depth
+        self._reset()
+        if incomplete_status:
+            raise TransportError("incomplete upstream RPC status")
+        raise_for_rpc_status(status)
 
         if not fragment.strip():
             return

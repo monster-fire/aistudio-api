@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import re
 
+from aistudio_api.domain.errors import raise_for_rpc_status
+from aistudio_api.domain.jspb_utils import normalize_sparse_jspb
 from aistudio_api.domain.models import (
     Candidate,
     CandidatePart,
@@ -26,7 +28,10 @@ from aistudio_api.infrastructure.gateway.wire_part_parser import (
 from aistudio_api.infrastructure.gateway.wire_spec import (
     WIRE_FINISH_REASON_CONTINUING,
 )
-from aistudio_api.infrastructure.gateway.wire_usage_parser import parse_chunk_usage
+from aistudio_api.infrastructure.gateway.wire_usage_parser import (
+    UsageAccumulator,
+    parse_chunk_usage,
+)
 from aistudio_api.infrastructure.utils.common import (
     decode_base64_images,
     extract_outer_json,
@@ -124,10 +129,27 @@ def is_upstream_policy_block_text(text: str | None) -> bool:
     return _UPSTREAM_POLICY_BLOCK_RE.match(candidate) is not None
 
 
+def has_candidate_signal(candidate: Candidate) -> bool:
+    """Accept non-text output, prompt feedback and explicit completion metadata."""
+    return bool(
+        candidate.parts
+        or is_terminal_wire_finish_reason(candidate.finish_reason)
+        or candidate.finish_message
+        or candidate.safety_ratings
+        or candidate.continuation_token
+    )
+
+
 def _looks_like_response_chunk(value: object) -> bool:
     return isinstance(value, list) and (
         (len(value) > 0 and isinstance(value[0], list))
         or (len(value) > 1 and isinstance(value[1], list))
+        or bool(parse_chunk_usage(value))
+        or (
+            len(value) > WIRE_RESPONSE_ID_INDEX
+            and isinstance(value[WIRE_RESPONSE_ID_INDEX], str)
+            and bool(value[WIRE_RESPONSE_ID_INDEX])
+        )
     )
 
 
@@ -475,8 +497,17 @@ def parse_text_output(raw: str) -> ModelOutput:
     output = ModelOutput(raw_response=raw)
 
     parts = extract_outer_json(raw)
+    if not parts and "," in raw:
+        # Sparse JSPB error responses may omit the initial batch: [,[code,msg]].
+        parts = extract_outer_json(normalize_sparse_jspb(raw))
     if not parts:
         return output
+
+    for envelope in parts:
+        if isinstance(envelope, list) and len(envelope) >= 2:
+            raise_for_rpc_status(envelope)
+            if envelope[0] is None or isinstance(envelope[0], list):
+                raise_for_rpc_status(envelope[-1])
 
     outer = parts[0]
     chunks = _iter_response_chunks(outer)
@@ -484,10 +515,10 @@ def parse_text_output(raw: str) -> ModelOutput:
         return output
 
     merged = Candidate()
+    usage = UsageAccumulator()
+    saw_continuation = False
     for chunk in chunks:
-        usage = parse_chunk_usage(chunk)
-        if usage:
-            output.usage = usage
+        usage.consume_chunk(chunk)
         if len(chunk) > WIRE_RESPONSE_ID_INDEX:
             raw_rid = chunk[WIRE_RESPONSE_ID_INDEX]
             if isinstance(raw_rid, str) and raw_rid:
@@ -533,10 +564,9 @@ def parse_text_output(raw: str) -> ModelOutput:
             merged.code_output = "\n".join(
                 filter(None, [merged.code_output, parsed.code_output])
             )
-        if parsed.finish_reason is not None and parsed.finish_reason not in (
-            0,
-            WIRE_FINISH_REASON_CONTINUING,
-        ):
+        if parsed.finish_reason == WIRE_FINISH_REASON_CONTINUING:
+            saw_continuation = True
+        elif parsed.finish_reason not in (None, 0):
             merged.finish_reason = parsed.finish_reason
         if parsed.finish_message:
             merged.finish_message = parsed.finish_message
@@ -544,17 +574,21 @@ def parse_text_output(raw: str) -> ModelOutput:
             merged.safety_ratings = parsed.safety_ratings
         if parsed.continuation_token:
             merged.continuation_token = parsed.continuation_token
+    output.usage = usage.snapshot()
     merged.parts = merge_audio_candidate_parts(merged.parts)
     merged.images = merge_audio_images(merged.images)
     merged.reasoning_images = merge_audio_images(merged.reasoning_images)
     output.candidates = [merged]
     if merged.continuation_token:
         output.continuation_token = merged.continuation_token
+        if saw_continuation and merged.finish_reason is None:
+            merged.finish_reason = WIRE_FINISH_REASON_CONTINUING
     return output
 
 
 __all__ = [
     "WIRE_RESPONSE_ID_INDEX",
+    "has_candidate_signal",
     "is_terminal_wire_finish_reason",
     "is_upstream_policy_block_text",
     "parse_response_chunk",

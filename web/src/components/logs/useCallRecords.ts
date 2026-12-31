@@ -1,6 +1,6 @@
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, watch, onUnmounted } from 'vue'
 import { systemApi } from '@/api/system.ts'
-import type { CallRecordsResponse } from '@/types/system.ts'
+import type { CallActivitySnapshot, CallRecordsResponse, ReplayUpdate } from '@/types/system.ts'
 import { useConfirm } from '@/composables/useConfirm.ts'
 import { usePolling } from '@/composables/usePolling.ts'
 import { useToastStore } from '@/stores/toast.ts'
@@ -102,7 +102,7 @@ export function useCallRecords(pageSize = 50) {
       const res = await systemApi.clearCallRecords()
       toast.success(`已清空 ${res.cleared} 条调用记录`)
       expandedIds.value = {}
-      await fetchRecords(true)
+      await refreshAll(true)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '清空失败'
       toast.error(msg)
@@ -125,33 +125,142 @@ export function useCallRecords(pageSize = 50) {
     }
   }
 
-  watch([statusFilter, modelFilter, accountFilter], () => {
-    fetchRecords(true)
-  })
-
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
-  watch(searchQuery, () => {
+  watch([searchQuery, statusFilter, modelFilter, accountFilter], ([query], [previous]) => {
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
-    searchDebounceTimer = setTimeout(() => {
-      fetchRecords(true)
-    }, 250)
+    if (query !== previous) {
+      searchDebounceTimer = setTimeout(() => fetchRecords(true), 250)
+    } else {
+      void fetchRecords(true)
+    }
   })
 
-  usePolling(
-    async () => {
-      if (autoRefresh.value) {
-        await fetchRecords()
-      }
-    },
-    10000,
-    { immediate: false },
-  )
+  function findRequest(id: string) {
+    if (searchQuery.value === id && statusFilter.value === 'all' && !modelFilter.value && !accountFilter.value) {
+      void fetchRecords(true)
+      return
+    }
+    statusFilter.value = 'all'
+    modelFilter.value = ''
+    accountFilter.value = ''
+    searchQuery.value = id
+  }
 
-  onMounted(() => {
-    fetchRecords()
+  // 进度单独轮询，避免频繁重新查询和渲染整页历史记录。
+  const activity = shallowRef<CallActivitySnapshot>()
+  const activityFailed = ref(false)
+  let activityController: AbortController | undefined
+  let disposed = false
+  async function fetchActivity() {
+    if (disposed) return
+    activityController?.abort()
+    const controller = new AbortController()
+    activityController = controller
+    try {
+      const snapshot = await systemApi.getCallActivity(controller.signal)
+      if (!controller.signal.aborted) {
+        activity.value = snapshot
+        activityFailed.value = false
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return
+      activityFailed.value = true
+      throw err // 交给 usePolling 退避重试
+    } finally {
+      if (activityController === controller) activityController = undefined
+    }
+  }
+  const activityPoll = usePolling(fetchActivity, 2000)
+  const historyPoll = usePolling(() => fetchRecords(), 10000)
+
+  // 操作后即使暂停轮询也刷新一次，避免较早发出的查询覆盖新状态。
+  function refreshActivity() {
+    void fetchActivity().catch(() => { /* 进度面板已展示刷新失败 */ })
+  }
+
+  const replayBusy = ref(false)
+  async function updateReplay(update: ReplayUpdate) {
+    if (replayBusy.value) return
+    if (update.enabled === false || update.keep_receiving === false) {
+      const disable = update.enabled === false
+      if (!(await confirm({
+        title: disable ? '关闭断线回放' : '关闭断线续收',
+        message: disable
+          ? '将清理回放缓存并停止后台续收，在线请求继续正常输出。'
+          : '将停止后台续收，在线请求继续正常输出。',
+        confirmText: '确认关闭',
+        variant: 'danger',
+      }))) return
+    }
+    replayBusy.value = true
+    try {
+      const replay = await systemApi.updateReplay(update)
+      if (activity.value) activity.value = { ...activity.value, replay }
+      refreshActivity()
+      toast.success('已更新当前进程的回放设置')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '更新回放设置失败')
+    } finally {
+      replayBusy.value = false
+    }
+  }
+
+  async function clearReplay() {
+    if (replayBusy.value || !(await confirm({
+      title: '清理回放缓存',
+      message: '将删除当前进程的回放缓存并停止后台续收，在线请求继续正常输出。调用记录会保留。',
+      confirmText: '确认清理',
+      variant: 'danger',
+    }))) return
+    replayBusy.value = true
+    try {
+      const { cleared } = await systemApi.clearReplay()
+      toast.success(`已清理 ${cleared} 条回放缓存`)
+      refreshActivity()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '清理回放缓存失败')
+    } finally {
+      replayBusy.value = false
+    }
+  }
+
+  async function cancelDetached(id: string) {
+    if (!(await confirm({
+      title: '停止断线续收',
+      message: '停止后会丢弃这次生成的回放缓存。若客户端已经重连，将继续正常输出。',
+      confirmText: '确认停止',
+      variant: 'danger',
+    }))) return
+    try {
+      const { cancelled } = await systemApi.cancelDetached(id)
+      if (cancelled) toast.success('已停止断线续收')
+      else toast.info('请求已结束或客户端已重连')
+      refreshActivity()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '停止续收失败')
+    }
+  }
+
+  function refreshAll(resetPage = false) {
+    activityPoll.run()
+    return fetchRecords(resetPage)
+  }
+
+  watch(autoRefresh, enabled => {
+    if (enabled) {
+      activityPoll.resume()
+      historyPoll.resume()
+      void refreshAll()
+    } else {
+      activityPoll.pause()
+      historyPoll.pause()
+      activityController?.abort()
+    }
   })
 
   onUnmounted(() => {
+    disposed = true
+    activityController?.abort()
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer)
       searchDebounceTimer = null
@@ -174,8 +283,15 @@ export function useCallRecords(pageSize = 50) {
     totalPages,
     expandedIds,
     data,
+    activity,
+    activityFailed,
+    replayBusy,
+    updateReplay,
+    clearReplay,
+    cancelDetached,
+    findRequest,
     toggleExpand,
-    fetchRecords,
+    refreshAll,
     handleClear,
     prevPage,
     nextPage,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncGenerator
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,14 +15,17 @@ from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
 from aistudio_api.api.schemas import GeminiGenerateContentRequest
-from aistudio_api.application import api_service_gemini as gemini
+from aistudio_api.application import api_service_gemini as gemini, gemini_streaming
 from aistudio_api.infrastructure.gateway.client import AIStudioClient, PreparedRequest
 from aistudio_api.infrastructure.gateway.session import SessionContext
 from aistudio_api.infrastructure.gateway.wire_spec import PartIndex
 
 
 @pytest.mark.asyncio
-async def test_sse_close_awaits_http_response_through_real_gateway(monkeypatch):
+@pytest.mark.parametrize("heartbeat", [False, True])
+async def test_sse_close_awaits_http_response_through_real_gateway(
+    monkeypatch, heartbeat
+):
     closed = asyncio.Event()
     pending = asyncio.Event()
     part: list[object] = [None] * (PartIndex.TEXT + 1)
@@ -31,7 +35,8 @@ async def test_sse_close_awaits_http_response_through_real_gateway(monkeypatch):
 
     class ObservedStream(httpx.AsyncByteStream):
         async def __aiter__(self):
-            yield payload
+            if not heartbeat:
+                yield payload
             await pending.wait()
 
         async def aclose(self):
@@ -58,6 +63,12 @@ async def test_sse_close_awaits_http_response_through_real_gateway(monkeypatch):
     )
     monkeypatch.setattr(gemini, "ensure_active_account", AsyncMock())
     monkeypatch.setattr(gemini.runtime_state, "account_service", None)
+    if heartbeat:
+        monkeypatch.setattr(
+            gemini_streaming,
+            "iter_events_with_keepalive",
+            partial(gemini_streaming.iter_events_with_keepalive, interval=0.01),
+        )
     req = GeminiGenerateContentRequest.model_validate(
         {"contents": [{"role": "user", "parts": [{"text": "虚构输入"}]}]}
     )
@@ -71,8 +82,8 @@ async def test_sse_close_awaits_http_response_through_real_gateway(monkeypatch):
         iterator = response.body_iterator
         assert isinstance(iterator, AsyncGenerator)
         try:
-            first = await iterator.__anext__()
-            assert "synthetic_partial" in str(first)
+            first = await asyncio.wait_for(anext(iterator), timeout=1)
+            assert (": keepalive" if heartbeat else "synthetic_partial") in str(first)
             await iterator.aclose()
             assert closed.is_set()
             assert http_response.is_closed

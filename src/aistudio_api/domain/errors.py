@@ -64,6 +64,10 @@ class TransportError(RuntimeError):
     """Upstream HTTP or WAA proof transport failure before completion."""
 
 
+class TransportTimeout(TransportError):
+    """Upstream deadline exceeded, including deadlines reported over IPC."""
+
+
 GRPC_CODE_TO_HTTP: dict[int, int] = {
     1: 499,  # CANCELLED
     2: 500,  # UNKNOWN
@@ -222,6 +226,24 @@ def classify_error(
     return RequestError(effective_status, clean_msg)
 
 
+def raise_for_rpc_status(status: object) -> None:
+    """Check a single RPC status slot, never search generated content for errors."""
+    if not isinstance(status, list) or len(status) < 2:
+        return
+    code, message = status[:2]
+    if (
+        type(code) is int
+        and code in GRPC_CODE_TO_HTTP
+        and isinstance(message, str)
+        and message.strip()
+        and (
+            len(status) == 2 or status[2] is None or isinstance(status[2], (list, dict))
+        )
+    ):
+        # Preserve structured details (notably RetryInfo) for the normal classifier.
+        raise classify_error(GRPC_CODE_TO_HTTP[code], json.dumps(status))
+
+
 def is_transient_rpc_error(exc: Exception) -> bool:
     """识别 Google 上游偶发且完全随机的 RPC 路由 404 (Ambiguous request for service)。"""
     if isinstance(exc, RequestError) and exc.status == 404:
@@ -282,6 +304,7 @@ __all__ = [
     "SessionExpiredError",
     "StaleSessionError",
     "TransportError",
+    "TransportTimeout",
     "UsageLimitExceeded",
     "_extract_grpc_details",
     "_get_jspb_field",
@@ -299,4 +322,5 @@ __all__ = [
     "is_transport_error",
     "parse_quota_error_info",
     "parse_upstream_grpc_error",
+    "raise_for_rpc_status",
 ]
