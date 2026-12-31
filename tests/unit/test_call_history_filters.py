@@ -93,8 +93,9 @@ async def test_history_filters_before_summary_and_pagination(history, monkeypatc
 async def test_history_until_is_exclusive_and_respects_timezone(history, monkeypatch):
     monkeypatch.setattr(settings, "web_password", "test-admin")
     zone = timezone(timedelta(hours=8))
-    end = (datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
-           + timedelta(days=1))
+    end = datetime.now(zone).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    ) + timedelta(days=1)
     start = end - timedelta(days=1)
     stamps = [
         start.isoformat(),
@@ -182,7 +183,9 @@ def test_loading_call_history_prunes_old_records_and_compacts_file(
     store = CallHistoryStore()
 
     assert [row.id for row in store._records] == ["recent"]
-    persisted = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    persisted = [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+    ]
     assert [row["id"] for row in persisted] == ["recent"]
 
 
@@ -205,9 +208,9 @@ def test_retry_includes_other_rows_of_same_generation_before_scope_filters(histo
     assert history.query(status="retried")["total"] == 2
     assert history.query(status="retried", account_id="old")["total"] == 1
     assert (
-        history.query(
-            status="retried", since=now - timedelta(milliseconds=1500)
-        )["total"]
+        history.query(status="retried", since=now - timedelta(milliseconds=1500))[
+            "total"
+        ]
         == 1
     )
 

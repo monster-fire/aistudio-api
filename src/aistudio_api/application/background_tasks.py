@@ -303,7 +303,5 @@ async def cookie_rotation_loop(
         except asyncio.CancelledError:
             break
         except Exception as e:
-            logger.debug(
-                "后台 Cookie 轮换巡检异常: error_type=%s", type(e).__name__
-            )
+            logger.debug("后台 Cookie 轮换巡检异常: error_type=%s", type(e).__name__)
         await sleep_fn(60.0)

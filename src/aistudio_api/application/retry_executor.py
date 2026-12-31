@@ -161,9 +161,7 @@ async def _try_rotate_cookies_on_401(
                 )
                 return True
     except Exception as rot_err:
-        logger.debug(
-            "401 Cookie 轮换探测异常: error_type=%s", type(rot_err).__name__
-        )
+        logger.debug("401 Cookie 轮换探测异常: error_type=%s", type(rot_err).__name__)
     return False
 
 

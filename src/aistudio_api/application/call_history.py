@@ -502,9 +502,7 @@ class CallHistoryStore:
                 return rec
             self._pending_append.append(rec)
             self._dirty_count += 1
-        self._schedule_save(
-            immediate=pruned > 0 or status in ("rate_limited", "error")
-        )
+        self._schedule_save(immediate=pruned > 0 or status in ("rate_limited", "error"))
         return rec
 
     def query(
