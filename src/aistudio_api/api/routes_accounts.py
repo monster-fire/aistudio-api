@@ -310,12 +310,19 @@ async def rotate_account_cookies(
             auth_path = account_service.get_account_auth_path(account_id)
             fresh_cookies = load_cookies_from_auth_file(auth_path) if auth_path else {}
         alive, reason = await probe_aistudio_session(fresh_cookies)
-        probe_state = "alive" if alive else "signed_out"
         probe_reason = reason
         if not alive:
+            probe_state = "signed_out"
             ok = False
             status = 401
             res["error"] = f"AI Studio session probe failed: {reason}"
+        elif reason != "ok":
+            # 探活无法判断时保留原状态，尤其不能据此解除已有隔离。
+            probe_state = "unknown"
+            ok = False
+            res["error"] = f"AI Studio session probe inconclusive: {reason}"
+        else:
+            probe_state = "alive"
 
     if ok and runtime_state.rotator:
         runtime_state.rotator.clear_cooldown(account_id)
@@ -326,6 +333,8 @@ async def rotate_account_cookies(
             if isinstance(updated, list) and updated
             else "登录态探活正常，当前无需更新 Cookie"
         )
+    elif probe_state == "unknown":
+        message = "暂时无法确认 AI Studio 登录态，已保留账号原状态，请稍后重试"
     elif skipped == "missing_seed":
         message = (
             "当前 Cookie 缺少 Google 滚动续期凭据（LSID 或 __Secure-1PSIDTS），"
@@ -347,10 +356,11 @@ async def rotate_account_cookies(
     )
     log_fn = log.info if ok else log.warning
     log_fn(
-        "手动 Cookie 续期结果: account=%s, ok=%s, status=%s, skipped=%s, error_type=%s, updated=%s, probe=%s, probe_reason=%s",
+        "手动 Cookie 续期结果: account=%s, ok=%s, status=%s, rotate_status=%s, skipped=%s, error_type=%s, updated=%s, probe=%s, probe_reason=%s",
         account_id,
         ok,
         status or "unknown",
+        raw_status or "unknown",
         skipped or "-",
         res.get("error_type") or "-",
         ",".join(updated_names) or "none",

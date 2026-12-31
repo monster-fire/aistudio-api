@@ -170,6 +170,39 @@ async def test_manual_rotation_does_not_clear_expired_session_without_live_probe
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["probe_error:ConnectError", "http_503", "redirect"])
+async def test_inconclusive_manual_probe_preserves_isolation(
+    setup_mock_account_service, monkeypatch, caplog, reason
+):
+    setup_mock_account_service.rotate_account_cookies = AsyncMock(
+        return_value={
+            "ok": True,
+            "status": 200,
+            "updated": ["SIDCC"],
+            "cookies": {"SID": "private-value"},
+        }
+    )
+    rotator = MagicMock()
+    rotator.get_account_stats.return_value = SimpleNamespace(session_expired=True)
+    monkeypatch.setattr(runtime_state, "client", None)
+    monkeypatch.setattr(runtime_state, "rotator", rotator)
+    monkeypatch.setattr(
+        "aistudio_api.api.routes_accounts.probe_aistudio_session",
+        AsyncMock(return_value=(True, reason)),
+    )
+
+    async with _client() as client:
+        response = await client.post("/api/accounts/acc_1/rotate-cookies")
+
+    body = response.json()
+    assert body["ok"] is False
+    assert "无法确认" in body["message"]
+    assert f"probe=unknown, probe_reason={reason}" in caplog.text
+    assert "private-value" not in caplog.text
+    rotator.clear_cooldown.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_manual_rotation_clears_isolation_after_live_session_probe(
     setup_mock_account_service, monkeypatch
 ):

@@ -41,12 +41,18 @@ def test_apply_set_cookies_and_filter_host_only():
 
 @pytest.mark.asyncio
 async def test_rotate_google_cookies_exposes_safe_error_type_for_diagnostics(caplog):
+    import socket
+
     import httpx
 
     from aistudio_api.infrastructure.account.account_prober import rotate_google_cookies
 
     def fail_request(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("offline", request=request)
+        # 底层传输可能把系统错误放在异常参数里，而非显式的 __cause__ 中。
+        cause = Exception(socket.gaierror(-2, "private-host.example.test"))
+        raise httpx.ConnectError(
+            "proxy=http://user:secret@example.test", request=request
+        ) from cause
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(fail_request))
     try:
@@ -59,12 +65,116 @@ async def test_rotate_google_cookies_exposes_safe_error_type_for_diagnostics(cap
     assert result["ok"] is False
     assert result["status"] == 0
     assert result["error_type"] == "ConnectError"
-    assert "synthetic-secret" not in str(result.get("error_type"))
-    assert "synthetic-secret" not in caplog.text
+    assert "cause=gaierror" in caplog.text
+    assert "errno=-2" in caplog.text
+    for secret in ("synthetic-secret", "user:secret", "private-host"):
+        assert secret not in caplog.text
+        assert secret not in str(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "location,target,signed_out",
+    [
+        ("/welcome?continue=private-value", "welcome", True),
+        ("/u/1/welcome/", "welcome", True),
+        ("https://accounts.google.com/ServiceLogin", "service_login", True),
+        ("//accounts.google.com/signin", "google_accounts", True),
+        ("/prompts/new_chat?continue=/welcome", "other", False),
+        ("/prompts/new_chat?next=https://accounts.google.com", "other", False),
+        ("/welcome-tour", "other", False),
+        ("https://accounts.google.com.example.test/ServiceLogin", "other", False),
+    ],
+)
+async def test_probe_checks_redirect_destination_only(
+    location, target, signed_out, caplog
+):
+    import httpx
+
+    from aistudio_api.infrastructure.account.account_prober import (
+        probe_aistudio_session,
+    )
+
+    caplog.set_level("INFO", logger="aistudio.account_prober")
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(302, headers={"Location": location})
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        result = await probe_aistudio_session({"SID": "test-secret"}, client=client)
+
+    assert result == ((False, "signed_out") if signed_out else (True, "redirect"))
+    assert f"status=302, target={target}" in caplog.text
+    assert "private-value" not in caplog.text
+    assert "test-secret" not in caplog.text
+    assert location not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "location,expect_expired",
+    [("/prompts/new_chat?continue=/welcome", False), ("/welcome", True)],
+)
+async def test_background_connect_error_then_unchanged_timestamp(
+    tmp_path, monkeypatch, caplog, location, expect_expired
+):
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    import httpx
+
+    from aistudio_api.application.account_service import AccountService
+    from aistudio_api.application.background_tasks import cookie_rotation_loop
+    from aistudio_api.infrastructure.account.account_store import AccountStore
+
+    store = AccountStore(accounts_dir=tmp_path / "accounts")
+    service = AccountService(store)
+    account = service.save_account_from_cookies(
+        name="test",
+        email=None,
+        storage_state={"cookies": [{"name": "__Secure-1PSIDTS", "value": "old-ts"}]},
+        cookie_id="generation",
+    )
+    rotator = MagicMock()
+    rotator.get_account_stats.return_value = None
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request.method)
+        if len(requests) == 1:
+            raise httpx.ConnectError("offline", request=request)
+        if request.method == "POST":
+            return httpx.Response(200, headers={"Set-Cookie": "SIDCC=private-value"})
+        return httpx.Response(302, headers={"Location": location})
+
+    client_factory = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **_: client_factory(transport=httpx.MockTransport(respond)),
+    )
+    caplog.set_level("INFO", logger="aistudio.background")
+    sleep = AsyncMock(side_effect=[None, None, asyncio.CancelledError])
+    with pytest.raises(asyncio.CancelledError):
+        await cookie_rotation_loop(
+            store, service, rotator, MagicMock(session=None), sleep_fn=sleep
+        )
+
+    assert requests == ["POST", "POST", "GET"]
+    if expect_expired:
+        rotator.record_session_expired.assert_called_once_with(account.id)
+    else:
+        rotator.record_session_expired.assert_not_called()
+    assert "error_type=ConnectError" in caplog.text
+    assert "__Secure-1PSIDTS" in caplog.text
+    assert "updated=SIDCC" in caplog.text
+    assert "private-value" not in caplog.text
+    assert "old-ts" not in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_probe_session_logs_only_exception_type(caplog):
+    import ssl
+
     import httpx
 
     from aistudio_api.infrastructure.account.account_prober import (
@@ -72,9 +182,11 @@ async def test_probe_session_logs_only_exception_type(caplog):
     )
 
     def fail_request(request: httpx.Request) -> httpx.Response:
+        stream_error = EOFError()
+        stream_error.__context__ = ssl.SSLEOFError(8, "private-tls-details")
         raise httpx.ConnectError(
             "proxy=http://user:secret@example.test", request=request
-        )
+        ) from Exception(stream_error)
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(fail_request))
     try:
@@ -88,6 +200,8 @@ async def test_probe_session_logs_only_exception_type(caplog):
     assert alive is True
     assert reason == "probe_error:ConnectError"
     assert "ConnectError" in caplog.text
+    assert "cause=SSLEOFError, errno=8" in caplog.text
+    assert "private-tls-details" not in caplog.text
     assert "synthetic-secret" not in caplog.text
     assert "user:secret" not in caplog.text
 

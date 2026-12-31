@@ -181,6 +181,43 @@ async def probe_account_benefit_tier(
     return default
 
 
+def _log_request_error(operation: str, exc: Exception) -> None:
+    # HTTPX 和底层传输可能多次包装同一异常。只记录类型和错误码，避免泄露代理凭据。
+    cause: BaseException = exc
+    for _ in range(8):
+        if cause.__cause__ is not None:
+            cause = cause.__cause__
+        elif cause.args and isinstance(cause.args[0], BaseException):
+            cause = cause.args[0]
+        elif isinstance(cause.__context__, OSError) and not isinstance(cause, OSError):
+            # TLS 握手中断时，传输层的 EndOfStream 仅在上下文中保留 SSLEOFError。
+            cause = cause.__context__
+        else:
+            break
+    error_number = cause.errno if isinstance(cause, OSError) else None
+    logger.warning(
+        "%s: error_type=%s, cause=%s, errno=%s",
+        operation,
+        type(exc).__name__,
+        type(cause).__name__ if cause is not exc else "-",
+        error_number if isinstance(error_number, int) else "-",
+    )
+
+
+def _session_redirect_target(url: httpx.URL) -> str:
+    """仅分类实际跳转目标，忽略查询参数、片段和用户信息。"""
+    if url.host not in ("aistudio.google.com", "accounts.google.com"):
+        return "other"
+    path = url.path.lower()
+    if re.match(r"^/(?:u/\d+/)?servicelogin(?:/|$)", path):
+        return "service_login"
+    if url.host == "accounts.google.com":
+        return "google_accounts"
+    if re.match(r"^/(?:u/\d+/)?welcome(?:/|$)", path):
+        return "welcome"
+    return "other"
+
+
 async def probe_aistudio_session(
     raw_or_dict: object,
     *,
@@ -192,7 +229,7 @@ async def probe_aistudio_session(
     访问 https://aistudio.google.com/（不跟随重定向）：
     - 200 OK：会话存活 -> (True, "ok")
     - 302 跳转至 /welcome 或 ServiceLogin：会话已登出/失效 -> (False, "signed_out")
-    - 其他状态或网络抖动：默认视为存活，避免误杀有效凭据。
+    - 其他状态或网络抖动：保留现有状态，只有 "ok" 表示探活正常。
     """
     cookie_dict = (
         raw_or_dict
@@ -220,11 +257,12 @@ async def probe_aistudio_session(
             headers=headers,
             follow_redirects=False,
         )
-        if 300 <= resp.status_code < 400:
-            loc = resp.headers.get("location") or ""
-            if re.search(
-                r"/welcome\b|ServiceLogin|accounts\.google\.com", loc, re.IGNORECASE
-            ):
+        if resp.next_request is not None:
+            target = _session_redirect_target(resp.next_request.url)
+            logger.info(
+                "AI Studio 会话探活跳转: status=%d, target=%s", resp.status_code, target
+            )
+            if target != "other":
                 return False, "signed_out"
             return True, "redirect"
         if resp.status_code == 200:
@@ -239,11 +277,8 @@ async def probe_aistudio_session(
         ) as new_client:
             return await _do_probe(new_client)
     except Exception as e:
-        # 探活失败时保守地保留当前会话，但只把异常类型写入日志和 reason。
-        # 异常文本可能包含请求地址、代理信息或其他连接细节。
-        error_type = type(e).__name__
-        logger.warning("AI Studio 会话探活请求异常: error_type=%s", error_type)
-        return True, f"probe_error:{error_type}"
+        _log_request_error("AI Studio 会话探活请求异常", e)
+        return True, f"probe_error:{type(e).__name__}"
 
 
 async def rotate_google_cookies(
@@ -315,12 +350,12 @@ async def rotate_google_cookies(
             return await _do_rotate(new_client)
     except Exception as e:
         error_type = type(e).__name__
-        logger.warning("请求 RotateCookies 异常: error_type=%s", error_type)
+        _log_request_error("请求 RotateCookies 异常", e)
         return {
             "ok": False,
             "status": 0,
             "updated": [],
-            "error": str(e),
+            "error": error_type,
             "error_type": error_type,
         }
 

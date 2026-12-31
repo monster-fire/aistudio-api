@@ -219,8 +219,8 @@ async def cookie_rotation_loop(
                                 "账号 %s 自动 Cookie 续期失败: status=%s, skipped=%s, error_type=%s",
                                 acc.id,
                                 status_code or "unknown",
-                                rot_res.get("skipped") or "",
-                                rot_res.get("error_type") or "unknown",
+                                rot_res.get("skipped") or "-",
+                                rot_res.get("error_type") or "-",
                             )
                     else:
                         warned_failures = {
@@ -238,68 +238,54 @@ async def cookie_rotation_loop(
                             continue
                         if not alive:
                             logger.error(
-                                "账号 %s 自动 Cookie 续期返回 401，AI Studio 探活确认已退出: reason=%s",
+                                "账号 %s 自动 Cookie 续期返回 401，AI Studio 探活判定登录失效: reason=%s",
                                 acc.id,
                                 reason,
                             )
                             rotator.record_session_expired(acc.id)
                         else:
                             logger.warning(
-                                "账号 %s Cookie 轮换接口返回 401，但 AI Studio 探活仍正常: reason=%s",
+                                "账号 %s Cookie 轮换接口返回 401，未确认退出，保留原状态: reason=%s",
                                 acc.id,
                                 reason,
                             )
                         continue
                     new_cdict = rot_res.get("cookies")
-                    after_ts = (
-                        new_cdict.get("__Secure-1PSIDTS", "")
-                        if isinstance(new_cdict, dict)
+                    if status_code != 200 or not isinstance(new_cdict, dict):
+                        continue
+                    updated = rot_res.get("updated")
+                    names = (
+                        ",".join(name for name in updated if isinstance(name, str))
+                        if isinstance(updated, list)
                         else ""
                     )
-                    if (
-                        status_code == 200
-                        and before_ts
-                        and after_ts
-                        and before_ts == after_ts
-                    ):
+                    if before_ts and before_ts == new_cdict.get("__Secure-1PSIDTS"):
                         alive, reason = await account_prober.probe_aistudio_session(
-                            new_cdict if isinstance(new_cdict, dict) else cdict,
-                            client=rot_client,
+                            new_cdict, client=rot_client
                         )
                         if not account_service.is_cookie_generation_current(
                             acc.id, cookie_id
                         ):
                             continue
+                        log_result = logger.error if not alive else logger.info
+                        log_result(
+                            "账号 %s Cookie 轮换返回 HTTP 200，__Secure-1PSIDTS 未变化: updated=%s, skipped=%s, 探活 reason=%s",
+                            acc.id,
+                            names or "none",
+                            rot_res.get("skipped") or "-",
+                            reason,
+                        )
                         if not alive:
-                            logger.error(
-                                "账号 %s Cookie 轮换返回 HTTP 200 但滚动凭据未变化，AI Studio 探活确认已退出: reason=%s",
-                                acc.id,
-                                reason,
-                            )
                             rotator.record_session_expired(acc.id)
-                        else:
-                            logger.debug(
-                                "账号 %s Cookie 轮换返回 HTTP 200 且凭据未变化，AI Studio 探活正常: reason=%s",
-                                acc.id,
-                                reason,
-                            )
-                    elif status_code == 200 and isinstance(new_cdict, dict):
-                        updated_names = rot_res.get("updated")
-                        if isinstance(updated_names, list) and updated_names:
-                            logger.info(
-                                "账号 %s 自动 Cookie 轮换成功: updated=%s",
-                                acc.id,
-                                ",".join(
-                                    name
-                                    for name in updated_names
-                                    if isinstance(name, str)
-                                ),
-                            )
-                        else:
-                            logger.debug(
-                                "账号 %s 自动 Cookie 轮换返回 HTTP 200，Set-Cookie 未更新",
-                                acc.id,
-                            )
+                    elif names:
+                        logger.info(
+                            "账号 %s 自动 Cookie 轮换成功: updated=%s", acc.id, names
+                        )
+                    else:
+                        logger.debug(
+                            "账号 %s 自动 Cookie 轮换返回 HTTP 200，Set-Cookie 未更新",
+                            acc.id,
+                        )
         except asyncio.CancelledError:
             break
         except Exception as e:
