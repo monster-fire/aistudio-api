@@ -15,7 +15,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="bg-white border border-gray-200/80 rounded-xl p-3 shadow-2xs space-y-2.5">
+  <div class="glass-panel p-3.5 space-y-2.5">
     <div class="flex items-center justify-between text-xs">
       <div class="flex items-center gap-1.5 font-medium text-gray-700">
         <SlidersHorizontal class="w-3.5 h-3.5 text-brand-600" />

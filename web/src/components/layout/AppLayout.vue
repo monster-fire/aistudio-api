@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, provide, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import Sidebar from './Sidebar.vue'
 import Topbar from './Topbar.vue'
@@ -8,6 +8,7 @@ import ToastContainer from '@/components/ui/ToastContainer.vue'
 import { useAccountsStore } from '@/stores/accounts.ts'
 import { useSystemStore } from '@/stores/system.ts'
 import { useToastStore } from '@/stores/toast.ts'
+import { pageRefreshKey } from '@/composables/usePageRefresh.ts'
 
 const route = useRoute()
 const accountsStore = useAccountsStore()
@@ -17,6 +18,8 @@ const toast = useToastStore()
 const sidebarOpen = ref(false)
 const tokenModalOpen = ref(false)
 const refreshing = ref(false)
+const refreshPage = shallowRef<() => Promise<void>>()
+provide(pageRefreshKey, refreshPage)
 
 const currentTitle = computed(() => {
   const t = route.meta.title
@@ -27,6 +30,10 @@ async function handleRefresh() {
   if (refreshing.value) return
   refreshing.value = true
   try {
+    if (refreshPage.value) {
+      await refreshPage.value()
+      return
+    }
     await Promise.allSettled([
       accountsStore.fetchAll(),
       systemStore.fetchStats(),
@@ -41,7 +48,10 @@ async function handleRefresh() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-50 flex">
+  <div
+    class="min-h-screen flex"
+    @keydown.esc="sidebarOpen = false"
+  >
     <ToastContainer />
 
     <!-- Sidebar -->
@@ -52,7 +62,7 @@ async function handleRefresh() {
     />
 
     <!-- Main Content Area -->
-    <div class="flex-1 lg:pl-64 flex flex-col min-w-0">
+    <div class="flex-1 lg:pl-60 flex flex-col min-w-0">
       <Topbar
         :title="currentTitle"
         :refreshing="refreshing"
@@ -61,7 +71,7 @@ async function handleRefresh() {
         @refresh="handleRefresh"
       />
 
-      <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+      <main class="flex-1 p-3 sm:p-5 xl:p-7 max-w-[1560px] w-full mx-auto">
         <slot />
       </main>
     </div>

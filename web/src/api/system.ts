@@ -10,6 +10,7 @@ import type {
   UpdateLoggingConfigRequest,
   UpdateLoggingConfigResponse,
   HealthCheckResponse,
+  RuntimeLogsResponse,
   CallActivitySnapshot,
   ReplayStatus,
   ReplayUpdate,
@@ -101,6 +102,12 @@ export const systemApi = {
     return request('/api/call-activity', { signal, cache: 'no-store' })
   },
 
+  getRuntimeLogs(after: number, streamId: string | undefined, signal: AbortSignal): Promise<RuntimeLogsResponse> {
+    const query = new URLSearchParams({ after: String(after) })
+    if (streamId) query.set('stream_id', streamId)
+    return request(`/api/runtime-logs?${query}`, { signal, cache: 'no-store' })
+  },
+
   cancelDetached(id: string): Promise<{ cancelled: boolean }> {
     return request(`/api/call-activity/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
@@ -118,6 +125,7 @@ export const systemApi = {
     if (params.limit !== undefined) query.set('limit', String(params.limit))
     if (params.offset !== undefined) query.set('offset', String(params.offset))
     if (params.status && params.status !== 'all') query.set('status', params.status)
+    if (params.since) query.set('since', params.since)
     if (params.model) query.set('model', params.model)
     if (params.account_id) query.set('account_id', params.account_id)
     if (params.search) query.set('search', params.search)

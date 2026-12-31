@@ -61,17 +61,19 @@ async function handleLogin() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-100/90 flex flex-col justify-center items-center p-4 sm:p-6">
+  <div class="login relative isolate min-h-screen overflow-hidden flex flex-col justify-center items-center p-4 sm:p-6">
     <ToastContainer />
 
-    <div class="w-full max-w-md bg-white rounded-3xl shadow-xl border border-gray-100 p-8 sm:p-10 transition-all">
+    <div class="glass-panel w-full max-w-md p-7 sm:p-10">
       <!-- Header / Logo -->
       <div class="text-center mb-8">
-        <div class="w-14 h-14 bg-brand-500 text-white rounded-2xl flex items-center justify-center font-bold text-2xl mx-auto mb-4 shadow-md shadow-brand-500/20">
-          AI
-        </div>
+        <img
+          src="@/assets/mark.svg"
+          alt=""
+          class="mx-auto mb-5 size-16 drop-shadow-[0_0_22px_#4fd8ff55]"
+        >
         <h1 class="text-2xl font-extrabold text-gray-900 tracking-tight">
-          AI Studio Proxy
+          AI Studio <span class="text-brand-600">Proxy</span>
         </h1>
         <p class="text-xs text-gray-400 mt-1.5">
           请输入控制台管理密码
@@ -93,7 +95,10 @@ async function handleLogin() {
         @submit.prevent="handleLogin"
       >
         <div class="space-y-1.5">
-          <label class="block text-xs font-semibold text-gray-700 uppercase tracking-wider">
+          <label
+            for="dashboard-password"
+            class="block text-xs font-semibold text-gray-700 uppercase tracking-wider"
+          >
             访问密码
           </label>
           <div class="relative">
@@ -101,6 +106,7 @@ async function handleLogin() {
               <Lock class="w-4 h-4" />
             </div>
             <input
+              id="dashboard-password"
               v-model="inputToken"
               :type="showPassword ? 'text' : 'password'"
               placeholder="输入访问密码"
@@ -110,6 +116,7 @@ async function handleLogin() {
             >
             <button
               type="button"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
               class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-gray-400 hover:text-gray-600 transition-colors"
               @click="showPassword = !showPassword"
             >
@@ -140,3 +147,20 @@ async function handleLogin() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.login .glass-panel {
+  background: linear-gradient(145deg, rgb(25 43 79 / 68%), rgb(16 21 50 / 68%));
+  box-shadow: 0 24px 90px #040719a1, inset 0 1px #afecff25;
+  border-color: #9ad7ff40;
+}
+.login::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url('@/assets/skyline.svg') center 58% / max(850px, 100vw) auto repeat-x;
+  opacity: .5;
+  mask-image: linear-gradient(transparent, #000a 42%, #000 80%);
+}
+</style>

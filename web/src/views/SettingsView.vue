@@ -66,13 +66,13 @@ onMounted(() => {
     </div>
 
     <!-- Server Runtime Status Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-xs">
+    <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      <div class="glass-panel min-w-0 break-words p-3 sm:p-4">
         <div class="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
           <Server class="w-4 h-4 text-blue-600" />
           <span>服务端口</span>
         </div>
-        <div class="text-base font-bold text-gray-900 font-mono">
+        <div class="text-lg font-bold text-gray-900 font-mono">
           :{{ config?.port || 8080 }}
         </div>
         <div
@@ -83,7 +83,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-xs">
+      <div class="glass-panel min-w-0 break-words p-3 sm:p-4">
         <div class="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
           <Cpu class="w-4 h-4 text-emerald-600" />
           <span>日志输出模式</span>
@@ -96,7 +96,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-xs">
+      <div class="glass-panel min-w-0 break-words p-3 sm:p-4">
         <div class="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
           <Globe class="w-4 h-4 text-amber-600" />
           <span>网络代理状态</span>
@@ -118,7 +118,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-xs">
+      <div class="glass-panel min-w-0 break-words p-3 sm:p-4">
         <div class="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
           <Lock class="w-4 h-4 text-rose-600" />
           <span>控制台鉴权状态</span>
@@ -147,9 +147,9 @@ onMounted(() => {
       v-if="config && !config.auth_enabled"
       class="px-4 py-3 bg-amber-50/70 border border-amber-200/80 rounded-xl flex items-center justify-between gap-3 text-xs text-amber-900"
     >
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 items-center gap-2">
         <AlertCircle class="w-4 h-4 text-amber-600 shrink-0" />
-        <span>控制台当前处于免密访问模式。公网部署建议配置环境变量 <code>AISTUDIO_WEB_PASSWORD</code> 启用鉴权。</span>
+        <span>控制台当前处于免密访问模式。公网部署建议配置环境变量 <code class="break-all">AISTUDIO_WEB_PASSWORD</code> 启用鉴权。</span>
       </div>
     </div>
 

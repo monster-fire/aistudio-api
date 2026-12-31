@@ -40,7 +40,7 @@ function submitGroup() {
 </script>
 
 <template>
-  <div class="flex items-center gap-2.5 min-w-0">
+  <div class="flex flex-wrap items-center gap-2.5 min-w-0 xl:flex-nowrap">
     <!-- Enable/Disable Switch -->
     <button
       type="button"
@@ -87,7 +87,7 @@ function submitGroup() {
     </button>
 
     <!-- Group Tag / Inline Editor -->
-    <div class="flex items-center">
+    <div class="flex min-w-0 max-w-full items-center">
       <div
         v-if="editingGroup"
         class="flex items-center gap-1"
@@ -116,12 +116,12 @@ function submitGroup() {
         @click="startEditGroup"
       >
         <Tag class="w-2.5 h-2.5 text-gray-400" />
-        <span>{{ account.group || 'default' }}</span>
+        <span class="max-w-24 truncate">{{ account.group || 'default' }}</span>
       </button>
     </div>
 
     <!-- Account Name & Memo -->
-    <div class="truncate">
+    <div class="min-w-0 max-xl:basis-full">
       <div class="flex items-center gap-1.5">
         <span class="font-semibold text-gray-900 text-xs truncate">
           {{ account.email || account.name || 'Google Account' }}
@@ -135,7 +135,7 @@ function submitGroup() {
           <Edit2 class="w-3 h-3" />
         </button>
       </div>
-      <div class="text-[11px] text-gray-400 font-mono truncate flex items-center gap-1.5">
+      <div class="text-[11px] text-gray-400 font-mono flex flex-wrap items-center gap-1.5 break-all">
         <span
           v-if="account.email && account.name && account.name !== account.email"
           class="text-gray-500"

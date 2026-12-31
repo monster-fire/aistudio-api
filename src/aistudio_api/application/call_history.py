@@ -13,7 +13,11 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from aistudio_api.application.request_activity import AttemptDetail, current_activity
+from aistudio_api.application.request_activity import (
+    AttemptDetail,
+    GenerationActivity,
+    current_activity,
+)
 from aistudio_api.config import resolve_call_history_file, settings
 from aistudio_api.infrastructure.utils.common import atomic_write_text
 from aistudio_api.infrastructure.utils.logger import get_logger
@@ -21,6 +25,7 @@ from aistudio_api.infrastructure.utils.logger import get_logger
 logger = get_logger("call_history")
 
 MAX_CALL_HISTORY_RECORDS = 1000
+SLOW_REQUEST_MS = 60_000
 
 
 @dataclass(slots=True)
@@ -58,6 +63,73 @@ class CallRecord:
     source_count: int = 0
     tool_tokens: int | None = None
     generation_tokens_per_second: float | None = None
+    preparation_ms: float | None = None
+    wait_ms: float | None = None
+    thinking_ms: float | None = None
+    output_ms: float | None = None
+
+    def set_timings(self, activity: GenerationActivity) -> None:
+        """Split a history row at observed events, leaving unobserved phases unset."""
+        if not activity.attempts or self.duration_ms <= 0:
+            return
+        # Successful stream duration/TTFT span retries. All other rows measure
+        # only the current attempt, even when they share the same request ID.
+        whole_stream = self.stream and self.status == "success"
+        start = 0.0 if whole_stream else activity.attempt_start_ms
+        first = activity.first_token_ms
+        if whole_stream and first is not None and self.ttft_ms is not None:
+            # The stream timer starts just after the activity observer.
+            start = first - self.ttft_ms
+
+        def offset(mark: float) -> float:
+            return min(self.duration_ms, max(0.0, round(mark - start, 1)))
+
+        sent = activity.upstream_ms
+        if sent is None:
+            self.preparation_ms = self.duration_ms
+            return
+        self.preparation_ms = offset(sent)
+        if first is not None and first < sent:
+            return
+        received = offset(first) if first is not None else self.duration_ms
+        self.wait_ms = round(received - self.preparation_ms, 1)
+        if first is None or not self.stream:
+            return
+        if activity.first_token_kind == "thinking":
+            if activity.first_body_ms is None:
+                if activity.phase == "thinking":
+                    self.thinking_ms = round(self.duration_ms - received, 1)
+                return
+            body = offset(activity.first_body_ms)
+            self.thinking_ms = round(body - received, 1)
+            received = body
+        self.output_ms = round(self.duration_ms - received, 1)
+
+    def matches_status(self, status: str, retried: set[str]) -> bool:
+        if status == "slow":
+            return self.duration_ms >= SLOW_REQUEST_MS
+        if status == "retried":
+            return self.request_id in retried
+        if status == "timeout":
+            # A previous timeout need not be the outcome of this attempt.
+            last = self.attempt_details[-1].reason if self.attempt_details else None
+            return self.http_status in (408, 504) or (
+                self.status == "error"
+                and (
+                    "DEADLINE_EXCEEDED" in (last or "")
+                    or "DEADLINE_EXCEEDED" in self.error_message
+                )
+            )
+        return status in ("", "all", self.status)
+
+    def recorded_since(self, since: datetime) -> bool:
+        try:
+            timestamp = datetime.fromisoformat(self.timestamp)
+        except ValueError:
+            return False
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=UTC)
+        return timestamp >= since
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -129,6 +201,10 @@ class CallRecord:
             stream=bool(raw.get("stream", False)),
             duration_ms=_as_float(raw.get("duration_ms"), 0.0),
             ttft_ms=_as_opt_float(raw.get("ttft_ms")),
+            preparation_ms=_as_opt_float(raw.get("preparation_ms")),
+            wait_ms=_as_opt_float(raw.get("wait_ms")),
+            thinking_ms=_as_opt_float(raw.get("thinking_ms")),
+            output_ms=_as_opt_float(raw.get("output_ms")),
             prompt_tokens=_as_int(raw.get("prompt_tokens"), 0),
             completion_tokens=_as_int(raw.get("completion_tokens"), 0),
             reasoning_tokens=_as_int(raw.get("reasoning_tokens"), 0),
@@ -342,6 +418,8 @@ class CallHistoryStore:
             limit_value=limit_value,
             dimension=dimension,
         )
+        if activity:
+            rec.set_timings(activity)
         with self._lock:
             self._records.append(rec)
             if not settings.persist_stats:
@@ -360,6 +438,7 @@ class CallHistoryStore:
         model: str | None = None,
         account_id: str | None = None,
         search: str | None = None,
+        since: datetime | None = None,
     ) -> dict[str, object]:
         self._ensure_loaded()
         with self._lock:
@@ -380,9 +459,21 @@ class CallHistoryStore:
         norm_acc = (account_id or "").strip()
         norm_search = (search or "").strip().casefold()
 
+        # Earlier rows only knew about attempts already finished at write time.
+        # Group before applying account/time filters, even if retries switched accounts.
+        retried: set[str] = set()
+        if norm_status == "retried":
+            retried = {
+                rec.request_id
+                for rec in all_items
+                if any(detail.attempt > 1 for detail in rec.attempt_details)
+            }
+
         filtered: list[CallRecord] = []
         for rec in all_items:
-            if norm_status and norm_status != "all" and rec.status != norm_status:
+            if not rec.matches_status(norm_status, retried):
+                continue
+            if since is not None and not rec.recorded_since(since):
                 continue
             if norm_model and rec.model.lower() != norm_model:
                 continue

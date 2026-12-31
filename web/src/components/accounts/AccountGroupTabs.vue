@@ -20,7 +20,7 @@ const emit = defineEmits<{
         class="px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer"
         :class="[
           selectedGroup === 'ALL'
-            ? 'bg-gray-900 text-white shadow-2xs'
+            ? 'bg-cyan-400/15 text-cyan-200 ring-1 ring-cyan-300/35'
             : 'text-gray-600 hover:bg-gray-100',
         ]"
         @click="emit('update:selectedGroup', 'ALL')"

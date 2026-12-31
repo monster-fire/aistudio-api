@@ -1,49 +1,194 @@
 @import "tailwindcss";
 
+/* Shared surfaces, type and status colors for the entire console. */
 @theme {
-  --color-brand-50: #ecfdf5;
-  --color-brand-100: #d1fae5;
-  --color-brand-200: #a7f3d0;
-  --color-brand-300: #6ee7b7;
-  --color-brand-400: #34d399;
-  --color-brand-500: #10a37f;
-  --color-brand-600: #059669;
-  --color-brand-700: #047857;
-  --color-brand-800: #065f46;
-  --color-brand-900: #064e3b;
+  --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --color-gray-50: #101936;
+  --color-gray-100: #212e4d;
+  --color-gray-200: #354365;
+  --color-gray-300: #526383;
+  --color-gray-400: #96a6c8;
+  --color-gray-500: #a4b5d5;
+  --color-gray-600: #bac8e2;
+  --color-gray-700: #cdd9ef;
+  --color-gray-800: #deebff;
+  --color-gray-900: #f2f6ff;
+  --color-brand-50: #103348;
+  --color-brand-100: #113c53;
+  --color-brand-200: #205775;
+  --color-brand-300: #257d99;
+  --color-brand-400: #26d8fa;
+  --color-brand-500: #40e2ff;
+  --color-brand-600: #5ce8ff;
+  --color-brand-700: #77eeff;
+  --color-brand-800: #a0f3ff;
+  --color-brand-900: #cbf8ff;
+  --color-emerald-50: #0c302f;
+  --color-emerald-100: #103f3e;
+  --color-emerald-200: #175f58;
+  --color-emerald-300: #55e6c3;
+  --color-emerald-500: #30dbaf;
+  --color-emerald-600: #4ee5bf;
+  --color-emerald-700: #61f2c6;
+  --color-emerald-800: #91eed3;
+  --color-green-200: #236554;
+  --color-green-800: #74efcd;
+  --color-rose-50: #361c36;
+  --color-rose-100: #4c233c;
+  --color-rose-200: #7e344e;
+  --color-rose-300: #ff9eb8;
+  --color-rose-500: #ff648d;
+  --color-rose-600: #ff749b;
+  --color-rose-700: #ff8bac;
+  --color-rose-800: #ffadbd;
+  --color-red-50: #39192c;
+  --color-red-100: #502038;
+  --color-red-200: #78233c;
+  --color-red-700: #ff8eab;
+  --color-red-800: #ff9bad;
+  --color-amber-50: #342837;
+  --color-amber-100: #483330;
+  --color-amber-200: #765334;
+  --color-amber-300: #f6cb79;
+  --color-amber-500: #ffb549;
+  --color-amber-600: #ffc165;
+  --color-amber-700: #ffca76;
+  --color-amber-800: #ffd398;
+  --color-amber-900: #ffda9b;
+  --color-blue-50: #122c50;
+  --color-blue-200: #2a5585;
+  --color-blue-300: #7dc2ff;
+  --color-blue-600: #6ab6ff;
+  --color-blue-700: #8ecaff;
+  --color-blue-800: #a4d4ff;
+  --color-blue-900: #c1ddff;
+  --color-purple-50: #291f4c;
+  --color-purple-100: #39285e;
+  --color-purple-200: #634294;
+  --color-purple-600: #bda1ff;
+  --color-purple-700: #d1b3ff;
+  --color-purple-800: #ddc3ff;
+  --color-violet-50: #2a2254;
+  --color-violet-700: #c4afff;
+  --color-teal-50: #0b303b;
+  --color-teal-200: #1e5d6b;
+  --color-teal-600: #68e5df;
+  --color-teal-700: #8aede7;
+  --radius-xl: 0.65rem;
+  --radius-2xl: 0.95rem;
 }
 
 :root {
-  --color-brand: #10a37f;
+  color-scheme: dark;
+  --color-brand: var(--color-brand-500);
+  --glass-border: rgb(148 177 248 / 19%);
+  --glass-base: linear-gradient(115deg, rgb(26 40 75 / 76%), rgb(17 24 51 / 68%) 55%, rgb(24 25 58 / 73%));
+  --glass-shadow: inset 0 1px rgb(192 233 255 / 5%), 0 8px 30px #0105142b;
 }
 
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background-color: var(--color-gray-50, #f9fafb);
-  color: var(--color-gray-900, #111827);
+  font-family: var(--font-sans);
+  color: var(--color-gray-900);
+  background: #070b19;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+/* Fixed scenery stays still while the log table and panels scroll. */
+body::before, body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+body::before {
+  background:
+    radial-gradient(ellipse at 88% -3%, #59288a70, transparent 41%),
+    radial-gradient(ellipse at 19% 3%, #00628a61, transparent 31%),
+    radial-gradient(ellipse at 57% 94%, #212e795c, transparent 57%),
+    linear-gradient(145deg, #090f21, #090c20 50%, #090d1b);
+}
+body::after {
+  background-image: linear-gradient(#82bdff0a 1px, transparent 1px),
+    linear-gradient(90deg, #82bdff0a 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: linear-gradient(#000c, #0006);
 }
 
-/* 优雅的自定义滚动条 */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+::selection { color: #edfcff; background-color: #197190; }
+:focus-visible { outline: 2px solid #66e6ff; outline-offset: 3px; }
+:where(button, summary, a, select, input, textarea) { touch-action: manipulation; }
+:where(button, summary, a):not(:disabled) { cursor: pointer; }
+:where(input, textarea, select) { min-width: 0; accent-color: var(--color-brand); }
+:where(input, textarea)::placeholder { color: #8598b9; }
+select option, select optgroup { color: #e2edff; background: #101b34; }
+input:-webkit-autofill { -webkit-text-fill-color: #dbe9ff; }
+input:not([type=checkbox],[type=radio],[type=range],[type=file]):not(:disabled):focus,
+textarea:focus, select:focus {
+  border-color: #47d9fc99;
+  box-shadow: 0 0 0 3px #22d3ee20;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
+
+/* Keep the existing neutral utility scale usable on dark glass, including
+   switches, code blocks and nested editor fields. */
+@layer utilities {
+  .bg-white:not(.rounded-full) { background-color: #1a2846c9; }
+  .bg-gray-900 { background-color: #070e21; }
+  .bg-gray-800 { background-color: #1d2945; }
+  .bg-gray-700 { background-color: #2f3d60; }
+  .text-gray-100, .text-gray-200 { color: #d9e6ff; }
+  .text-gray-300 { color: #96a9ce; }
+  .border-gray-800, .border-gray-700 { border-color: var(--glass-border); }
+  .bg-brand-500.text-white, .bg-brand-600.text-white { color: #04172c; }
+  .text-white.bg-rose-600 { color: #280f22; }
+  .bg-gray-50 { background-color: #0d1731a3; }
+  .shadow-2xs { box-shadow: inset 0 1px #ffffff05; }
 }
-::-webkit-scrollbar-thumb {
-  background-color: #d1d5db;
-  border-radius: 9999px;
-  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 150ms;
+
+.glass-panel, .bg-white.rounded-2xl, .bg-white.rounded-3xl {
+  background: var(--glass-base);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(18px) saturate(125%);
 }
-::-webkit-scrollbar-thumb:hover {
-  background-color: #9ca3af;
+.glass-panel .bg-white.rounded-2xl, .bg-white.rounded-2xl .bg-white.rounded-2xl {
+  background: #10193294;
+  backdrop-filter: none;
+}
+:where(.glass-panel,.rounded-2xl) :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),textarea,select):not(.bg-gray-900) {
+  background-color: rgb(6 14 34 / 65%);
+}
+:where(.glass-panel,.rounded-2xl) :where(thead) th { color: #a9bcdd; }
+:where(.glass-panel,.rounded-2xl) tbody tr:hover { background-color: #2caacb0d; }
+.control { min-height: 2rem; white-space: nowrap; }
+.control-primary {
+  background: linear-gradient(105deg, #59eff9, #38c5ff);
+  box-shadow: inset 0 1px #c7fbff78, 0 0 18px #1aceff26;
+  color: #06182d;
+  font-weight: 650;
+}
+.control-primary:enabled:hover { filter: brightness(1.12); }
+.control:not(.control-primary):enabled:hover { border-color: #4fdae777; }
+.fixed.inset-0 > .glass-panel {
+  background: linear-gradient(128deg, #172646f7, #121833f7);
+  border-color: #5198c47a;
+  box-shadow: 0 20px 90px #0009;
+}
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #384d74; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #5578a4; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .glass-panel, .bg-white.rounded-2xl, .bg-white.rounded-3xl { background: #121b36; }
 }

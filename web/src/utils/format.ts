@@ -64,9 +64,31 @@ export function formatUnlockTime(seconds?: number | null, untilIso?: string | nu
 }
 
 export function formatDurationMs(ms?: number | null): string {
-  if (ms === null || ms === undefined || Number.isNaN(ms) || ms <= 0) return '-'
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return '-'
+  if (ms < 1) return ms === 0 ? '0ms' : '<1ms'
   if (ms < 1000) return `${Math.round(ms)}ms`
-  return `${(ms / 1000).toFixed(ms >= 10000 ? 1 : 2)}s`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms >= 10000 ? 1 : 2)}s`
+  const seconds = Math.floor(ms / 1000)
+  const hours = Math.floor(seconds / 3600)
+  const mins = Math.floor(seconds / 60) % 60
+  const sec = String(seconds % 60).padStart(2, '0')
+  return hours ? `${hours}时${String(mins).padStart(2, '0')}分${sec}秒` : `${mins}分${sec}秒`
+}
+
+export function formatPreciseDuration(ms?: number | null): string {
+  return ms == null || !Number.isFinite(ms) || ms < 0 ? '-' : `${Number(ms.toFixed(2))} ms`
+}
+
+export function waitTone(ms?: number | null) {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return 'text-gray-500'
+  if (ms > 180_000) return 'text-rose-400'
+  if (ms >= 60_000) return 'text-orange-400'
+  if (ms >= 30_000) return 'text-yellow-400'
+  return 'text-emerald-400'
+}
+
+export function maskEmail(text: string): string {
+  return text.replace(/([\w.+-])[\w.+-]*@[\w.-]+/gu, '$1***@***')
 }
 
 export function formatRateLimitTag(dimension?: string | null, unit?: string | null): string {

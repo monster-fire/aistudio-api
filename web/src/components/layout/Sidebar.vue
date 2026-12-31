@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LayoutDashboard, Users, ScrollText, Sliders, Key, LogOut } from 'lucide-vue-next'
+import { LayoutDashboard, Users, ScrollText, SquareTerminal, Sliders, Key, LogOut, ChevronRight, Radio } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth.ts'
 import { useRouter, useRoute } from 'vue-router'
 import { useSystemHealth } from '@/composables/useSystemHealth.ts'
@@ -35,6 +35,11 @@ const navItems = [
     icon: ScrollText,
   },
   {
+    name: '运行日志',
+    path: '/runtime-logs',
+    icon: SquareTerminal,
+  },
+  {
     name: '系统与模型配置',
     path: '/settings',
     icon: Sliders,
@@ -56,53 +61,66 @@ function handleLogout() {
   <!-- Mobile Backdrop -->
   <div
     v-if="open"
-    class="fixed inset-0 z-40 bg-gray-900/40 backdrop-blur-xs lg:hidden transition-opacity"
+    class="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-xs lg:hidden transition-opacity"
     @click="emit('update:open', false)"
   />
 
   <!-- Sidebar -->
   <aside
     :class="[
-      'fixed top-0 bottom-0 left-0 z-40 w-64 bg-white border-r border-gray-200/80 flex flex-col transition-transform duration-200 ease-in-out lg:translate-x-0',
-      open ? 'translate-x-0 shadow-2xl lg:shadow-none' : '-translate-x-full',
+      'sidebar fixed inset-y-0 left-0 z-40 w-60 flex flex-col transition-transform duration-200 ease-in-out lg:translate-x-0',
+      open ? 'translate-x-0 shadow-2xl lg:shadow-none' : 'max-lg:invisible -translate-x-full',
     ]"
   >
     <!-- Logo Header -->
-    <div class="h-16 px-6 border-b border-gray-100 flex items-center gap-3">
-      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-brand-500 to-emerald-600 text-white font-bold text-sm flex items-center justify-center shadow-sm shadow-brand-500/20">
-        AI
-      </div>
+    <div class="flex h-20 shrink-0 items-center gap-3 px-5">
+      <img
+        src="@/assets/mark.svg"
+        alt=""
+        class="w-10 drop-shadow-[0_0_12px_#2bd5ff55]"
+      >
       <div class="flex flex-col">
-        <span class="font-bold text-sm text-gray-900 leading-tight">AI Studio Proxy</span>
-        <span class="text-[11px] text-gray-400 font-medium leading-tight">Gemini Gateway</span>
+        <span class="text-[17px] font-bold tracking-tight">AI Studio <span class="text-brand-600">Proxy</span></span>
+        <span class="mt-0.5 font-mono text-[10px] tracking-[.18em] text-gray-400">GEMINI GATEWAY</span>
       </div>
     </div>
 
     <!-- Nav Items -->
-    <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+    <nav
+      class="min-h-0 shrink-0 space-y-2 overflow-y-auto px-3.5 pb-3 pt-5"
+      aria-label="主导航"
+    >
+      <div class="mb-4 flex items-center gap-3 px-3 font-mono text-[10px] tracking-[.22em] text-gray-400">
+        WORKSPACE
+        <span class="h-px flex-1 bg-gradient-to-r from-slate-600/60 to-transparent" />
+      </div>
       <button
         v-for="item in navItems"
         :key="item.path"
         type="button"
-        :class="[
-          'w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left cursor-pointer',
-          route.path === item.path
-            ? 'bg-brand-50/90 text-brand-700 font-semibold ring-1 ring-brand-200/70 shadow-2xs'
-            : 'text-gray-600 hover:bg-gray-100/80 hover:text-gray-900',
-        ]"
+        :aria-current="route.path === item.path ? 'page' : undefined"
+        class="nav-item relative flex w-full items-center gap-3.5 rounded-lg border border-transparent px-3.5 py-3 text-left text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100/60 hover:text-gray-900"
         @click="handleNav(item.path)"
       >
         <component
           :is="item.icon"
-          class="w-4 h-4 shrink-0"
+          class="size-[18px] shrink-0"
           :class="route.path === item.path ? 'text-brand-600' : 'text-gray-400'"
         />
         <span>{{ item.name }}</span>
+        <ChevronRight
+          v-if="route.path === item.path"
+          class="ml-auto size-4"
+        />
       </button>
     </nav>
+    <div
+      aria-hidden="true"
+      class="skyline min-h-0 flex-1"
+    />
 
     <!-- Footer Status / Action -->
-    <div class="p-3 border-t border-gray-100 flex flex-col gap-2">
+    <div class="flex shrink-0 flex-col gap-2 px-4 pb-5 pt-2">
       <button
         v-if="authStore.authEnabled"
         type="button"
@@ -116,12 +134,12 @@ function handleLogout() {
         <span class="text-[10px] text-gray-400 font-mono">配置</span>
       </button>
 
-      <div class="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-xl text-xs text-gray-500">
+      <div class="flex items-center justify-between rounded-lg border border-gray-200/60 bg-gray-50/60 px-3 py-3 text-xs">
         <div class="flex items-center gap-2">
           <span
             class="w-2 h-2 rounded-full transition-colors"
             :class="{
-              'bg-emerald-500 animate-pulse': healthState === 'online',
+              'bg-emerald-500 shadow-[0_0_9px_#21ffc2]': healthState === 'online',
               'bg-rose-500': healthState === 'offline',
               'bg-amber-400 animate-pulse': healthState === 'checking',
             }"
@@ -131,6 +149,10 @@ function handleLogout() {
           </span>
         </div>
 
+        <Radio
+          v-if="!authStore.authEnabled"
+          class="size-4 text-gray-400"
+        />
         <button
           v-if="authStore.authEnabled"
           type="button"
@@ -144,3 +166,35 @@ function handleLogout() {
     </div>
   </aside>
 </template>
+
+<style scoped>
+.sidebar {
+  background: linear-gradient(180deg, #0c142bea 0%, #090f24ee 55%, #080d1df5);
+  border-right: 1px solid var(--glass-border);
+  backdrop-filter: blur(24px);
+}
+.skyline {
+  background: url('@/assets/skyline.svg') center bottom / 100% auto no-repeat;
+  mask-image: linear-gradient(transparent, #000 18%, #000 80%, transparent);
+}
+.nav-item[aria-current] {
+  color: #8bf6ff;
+  background: linear-gradient(100deg, #18deff27, #2198ff0d);
+  border-color: #28d7ff42;
+  box-shadow: inset 0 1px #adebff0a, 0 0 24px #0ac6ff08;
+}
+.nav-item[aria-current]::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  width: 3px;
+  height: 55%;
+  background: #57efff;
+  box-shadow: 0 0 12px #27dcff;
+  border-radius: 2px;
+}
+@media (max-height: 570px) {
+  nav { flex: 1; }
+  .skyline { display: none; }
+}
+</style>

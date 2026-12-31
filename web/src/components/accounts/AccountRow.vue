@@ -110,7 +110,7 @@ async function handleRotateCookies() {
     ]"
   >
     <!-- Sub-Account Header Bar -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
       <AccountIdentityCell
         :account="account"
         :active="active"
@@ -124,7 +124,7 @@ async function handleRotateCookies() {
       />
 
       <!-- Sub-Account Stats & Controls -->
-      <div class="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap">
+      <div class="flex items-center gap-2 sm:gap-3 lg:max-w-[58%] flex-wrap">
         <div class="flex items-center gap-2 text-xs font-mono">
           <span class="text-gray-700">今日: <strong>{{ todayRequests }}</strong></span>
           <span class="text-gray-400">· 累计: <strong>{{ account.requests || 0 }}</strong></span>

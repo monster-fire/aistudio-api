@@ -46,7 +46,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="bg-white border border-gray-200/80 rounded-2xl p-6 shadow-xs space-y-5">
+  <div class="glass-panel p-3 sm:p-6 space-y-5">
     <ConfigEditorHeader
       :active-tab="activeTab"
       :saving="saving"

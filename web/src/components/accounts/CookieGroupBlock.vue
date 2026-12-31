@@ -23,16 +23,18 @@ const emit = defineEmits<{
   <div class="transition-colors">
     <!-- Level 1: Cookie Credential Parent Node -->
     <div
-      class="px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors"
+      class="px-3 sm:px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors"
       :class="[
         group.hasActive ? 'bg-brand-50/30 hover:bg-brand-50/50' : 'bg-white hover:bg-gray-50/80',
       ]"
       @click="emit('toggle')"
     >
-      <div class="flex items-center gap-3 min-w-0">
+      <div class="flex min-w-0 items-center gap-1.5 sm:gap-3">
         <!-- Expand Chevron -->
         <button
           type="button"
+          :aria-expanded="!collapsed"
+          :aria-label="collapsed ? '展开账号组' : '收起账号组'"
           class="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-200/60 transition-colors"
         >
           <ChevronDown
@@ -54,8 +56,8 @@ const emit = defineEmits<{
         </div>
 
         <!-- Group Info -->
-        <div class="truncate">
-          <div class="flex items-center gap-2">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="font-bold text-gray-900 text-xs tracking-tight">
               {{ group.name }}
             </span>
@@ -69,11 +71,11 @@ const emit = defineEmits<{
               当前激活
             </span>
           </div>
-          <div class="text-[11px] text-gray-400 font-mono flex items-center gap-2 mt-0.5">
+          <div class="mt-0.5 flex flex-wrap items-center gap-x-2 font-mono text-[11px] text-gray-400">
             <span>导入时间: {{ formatDate(group.createdAt) }}</span>
-            <span>·</span>
+            <span class="hidden sm:inline">·</span>
             <span
-              class="truncate max-w-[140px]"
+              class="hidden truncate max-w-[140px] sm:inline"
               :title="group.id"
             >会话指纹: {{ String(group.id || '').replace(/^cookie_/, '') }}</span>
           </div>

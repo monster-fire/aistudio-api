@@ -246,9 +246,13 @@ Open `http://localhost:8080` in your browser to access the Web Console.
 
 ### Generation progress and replay
 
-With auto-refresh enabled, the visible `/logs` page updates preparation, waiting, thinking and output timings every two seconds. The progress endpoint keeps active generations and the last 50 completed entries in memory, without prompts or responses. Existing history and dump settings still apply. Set `AISTUDIO_WEB_PASSWORD` to protect the dashboard.
+The progress panel on `/logs` shows only active requests. It shows the first request by default and expands when several are running. Look up completed requests in the call history below. With auto-refresh enabled, the visible page updates preparation, waiting, thinking and output timings every two seconds. The progress endpoint keeps active generations and the last 50 completed entries in memory, without prompts or responses. Existing history and dump settings still apply. Set `AISTUDIO_WEB_PASSWORD` to protect the dashboard.
 
 Expand a request to see each attempt's duration and error category, the finish reason, image input, tool calls and source counts. Use the request ID to find related history. Generation and delivery have separate states. A completed send or replay means the server finished sending the response. It cannot confirm that the client read it.
+
+The six history filters cover all calls, successes, HTTP 429 rate limits, errors, timeouts and requests with retries. Choose all time, the last 15 minutes, the last hour, today (from local midnight in the browser), or the last 24 hours. The summary covers all matching records across pages. With auto-refresh enabled, the visible page updates history every 10 seconds.
+
+First-packet and wait times turn yellow at 30 seconds, orange at 60 seconds and red above 180 seconds. These colors leave request timeouts unchanged. Expand a history row to see recorded stage durations and percentages. Older rows show only the measurements available. You can copy the request ID and stored error message (up to 500 characters). Email masking applies only to displayed and copied call history. The browser remembers your preference. Stored records and other pages remain unchanged.
 
 Output tokens include visible text and reasoning. Cache hits and tool usage appear separately. The average rate includes the upstream wait. The streaming generation rate uses the change in cumulative output tokens and appears only after at least two increasing samples at least 100 ms apart.
 
@@ -410,9 +414,10 @@ The service includes a built-in static Web Console served at `http://localhost:8
 
 - **Dashboard**: Real-time view of service health, per-model request stats, success rates, and rate-limit cooldown status.
 - **Accounts**: Import Cookie credentials (single text or bundle files), auto-probe multiple accounts, organize groups and one-click presets, switch the active account, or reset rate limits.
-- **Call Logs (`/logs`)**: Browse recent API call records with status, TTFT/duration, and 429 cooldown details, filterable by status, model, account, or keyword.
+- **Call Logs (`/logs`)** support combined time, status, model, account and keyword filters. Expand a row for stage timings, token usage, retries and HTTP 429 cooldown details. Clearing history deletes all records across filters.
+- **Runtime logs (`/runtime-logs`)** show application and Uvicorn events at the configured log level. The visible page fetches new entries every two seconds. Pause updates, filter by level, search modules or messages, and copy the results. Each process keeps its latest 1,000 entries in memory until restart. Common credentials are masked and raw request dumps are excluded. Use `docker logs` for container history.
 - **Settings**: Online editor for `config.yaml` with instant hot-reloading, local WAA IPC signer status, API key management, and dynamic log/dump settings.
-- **Access Control**: Enable authentication by setting `AISTUDIO_WEB_PASSWORD`.
+- **Access Control**: Set `AISTUDIO_WEB_PASSWORD` before exposing the dashboard. Without it, anyone who can reach the dashboard can read runtime logs.
 
 ---
 

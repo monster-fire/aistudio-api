@@ -146,6 +146,11 @@ class GenerationActivity:
     def elapsed(self) -> float:
         return (time.monotonic() - self.started) * 1000
 
+    @property
+    def attempt_start_ms(self) -> float:
+        """Offset of the current attempt relative to this generation's start."""
+        return self._attempt_start
+
     def preparing(self) -> None:
         self.end_attempt()
         self.attempts += 1

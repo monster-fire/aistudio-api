@@ -101,7 +101,7 @@ async function handleDeleteKey(item: ApiKeyItem) {
 </script>
 
 <template>
-  <div class="bg-white border border-gray-200/80 rounded-2xl p-6 shadow-xs space-y-5">
+  <div class="glass-panel p-3 sm:p-6 space-y-5">
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
       <div class="flex items-center gap-2">

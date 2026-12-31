@@ -135,12 +135,12 @@ function updateRequiredTiers(key: string, tiers: string[]) {
         </p>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
         <input
           v-model="newRuleKey"
           type="text"
           placeholder="规则键名，如 ultra_required"
-          class="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono outline-none focus:bg-white focus:border-brand-500"
+          class="max-w-full flex-1 sm:flex-none px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono outline-none focus:bg-white focus:border-brand-500"
           @keydown.enter.prevent="handleAddRule"
         >
         <Button
@@ -164,21 +164,21 @@ function updateRequiredTiers(key: string, tiers: string[]) {
         class="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-2xs space-y-4"
       >
         <div class="flex items-center justify-between gap-2 border-b border-gray-100 pb-3">
-          <div class="flex items-center gap-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
             <input
               type="text"
               :value="ruleKey"
-              class="px-2.5 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-mono font-bold text-gray-900 outline-none focus:bg-white focus:border-brand-500"
+              class="max-w-full px-2.5 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-mono font-bold text-gray-900 outline-none focus:bg-white focus:border-brand-500"
               @change="handleRenameRule(String(ruleKey), ($event.target as HTMLInputElement).value)"
             >
-            <span class="text-[11px] text-gray-400 font-mono">
+            <span class="break-all text-[11px] text-gray-400 font-mono">
               允许层级: {{ (rule.required_tiers || []).join(', ') }}
             </span>
           </div>
 
           <button
             type="button"
-            class="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+            class="shrink-0 p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
             title="删除此准入规则"
             @click="handleDeleteRule(String(ruleKey))"
           >

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Query, Response
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from aistudio_api.api.replay import replay_store
 from aistudio_api.api.response_models import (
@@ -19,6 +19,7 @@ from aistudio_api.application.request_activity import (
     activity_snapshot,
     clear_recent_activity,
 )
+from aistudio_api.infrastructure.utils.runtime_logs import runtime_logs
 
 public_router = APIRouter()
 protected_router = APIRouter()
@@ -148,6 +149,16 @@ async def list_call_activity() -> dict[str, object]:
     return {**activity_snapshot(), "replay": replay_store.snapshot()}
 
 
+@protected_router.get("/api/runtime-logs")
+async def list_runtime_logs(
+    response: Response,
+    after: int = Query(default=0, ge=0),
+    stream_id: str | None = Query(default=None, max_length=64),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return runtime_logs.snapshot(after, stream_id)
+
+
 @protected_router.patch("/api/replay")
 async def configure_replay(req: ReplaySettingsPatch) -> dict[str, object]:
     """Apply replay limits to this process only."""
@@ -178,8 +189,9 @@ async def list_call_records(
     model: str | None = None,
     account_id: str | None = None,
     search: str | None = None,
+    since: AwareDatetime | None = None,
 ) -> dict[str, object]:
-    """查询最近的 API 调用记录，支持按状态、模型、账号与关键字筛选。"""
+    """按状态、模型、账号、关键字及带时区的起始时间筛选调用记录。"""
     from aistudio_api.application.call_history import call_history_store
 
     return call_history_store.query(
@@ -189,6 +201,7 @@ async def list_call_records(
         model=model,
         account_id=account_id,
         search=search,
+        since=since,
     )
 
 

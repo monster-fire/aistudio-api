@@ -16,7 +16,24 @@ export function useClipboard() {
 
   async function copy(text: string, key: string | number, message = '已复制到剪贴板') {
     try {
-      await navigator.clipboard.writeText(text)
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        // LAN HTTP deployments may not expose the Clipboard API.
+        const previous = document.activeElement
+        const field = document.createElement('textarea')
+        field.value = text
+        field.readOnly = true
+        field.style.cssText = 'position:fixed;top:0;left:-10000px'
+        document.body.append(field)
+        try {
+          field.select()
+          if (!document.execCommand('copy')) throw new Error()
+        } finally {
+          field.remove()
+          if (previous instanceof HTMLElement) previous.focus({ preventScroll: true })
+        }
+      }
     } catch {
       toast.error('复制失败，浏览器可能拒绝了剪贴板权限')
       return

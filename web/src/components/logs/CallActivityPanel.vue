@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Activity, ChevronDown } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
 import CallRequestDetails from './CallRequestDetails.vue'
 import type { CallActivity, CallActivitySnapshot } from '@/types/system.ts'
-import { formatCooldown, formatDate, formatDurationMs } from '@/utils/format.ts'
+import { formatCooldown, formatDate, formatDurationMs, formatPreciseDuration, waitTone } from '@/utils/format.ts'
 
 const props = defineProps<{
   snapshot?: CallActivitySnapshot
@@ -12,9 +12,14 @@ const props = defineProps<{
   paused: boolean
 }>()
 
-const emit = defineEmits<{ cancel: [id: string]; find: [id: string] }>()
+const emit = defineEmits<{ cancel: [id: string] }>()
 
 const expanded = ref(false)
+const activeItems = computed(() => props.snapshot?.items.filter(item => item.status === 'active') ?? [])
+watch(() => activeItems.value.length, count => {
+  if (count <= 1) expanded.value = false
+})
+
 const phases = {
   preparing: '准备中',
   waiting: '等待上游',
@@ -22,8 +27,6 @@ const phases = {
   generating: '输出中',
   finished: '收尾中',
 }
-const outcomes = { success: '已完成', error: '失败', aborted: '已中止' }
-const colors = { active: 'blue', success: 'green', error: 'red', aborted: 'gray' } as const
 const deliveryLabels = {
   sending: '发送中',
   receiving: '断线续收',
@@ -37,28 +40,28 @@ const deliveryLabels = {
   cleared: '缓存已清理',
 }
 
-function duration(ms: number) {
-  return ms < 1 ? '<1ms' : formatDurationMs(ms)
-}
-
-// 各阶段的实际耗时占比，尚未到达的阶段不预估用时。
+// 有实际观测才显示时长。色带表示各阶段占用的时间，不预估剩余时间。
 function stages(item: CallActivity) {
   const end = item.elapsed_ms
-  const sent = item.upstream_ms ?? end
-  const first = item.first_token_ms ?? end
+  const sent = item.upstream_ms
+  const first = sent != null && item.first_token_ms != null && item.first_token_ms >= sent
+    ? item.first_token_ms : null
   const thinking = item.first_token_kind === 'thinking'
-  const body = thinking ? item.first_body_ms ?? end : first
+  const body = thinking ? item.first_body_ms : first
+  const wait = sent == null ? null : (first ?? end) - sent
   return [
-    { label: item.attempts > 1 ? '准备及重试' : '准备', ms: sent, color: 'bg-slate-400' },
-    { label: item.stream ? '等待首包' : '等待响应', ms: first - sent, color: 'bg-blue-500' },
-    { label: '思考', ms: body - first, color: 'bg-violet-500' },
-    { label: '输出', ms: end - body, color: 'bg-emerald-500' },
-  ].filter(stage => stage.ms > 0)
+    { key: 'preparing', label: item.attempts > 1 ? '准备及重试' : '准备', ms: sent ?? end, tone: 'text-sky-300' },
+    { key: 'waiting', label: item.stream ? '等待首包' : '等待响应', ms: wait, tone: waitTone(wait) },
+    ...(item.stream ? [
+      { key: 'thinking', label: '思考', ms: thinking && first != null ? (body ?? end) - first : null, tone: 'text-violet-400' },
+      { key: 'generating', label: '输出', ms: first != null && body != null ? end - body : null, tone: 'text-cyan-300' },
+    ] : []),
+  ]
 }
 
 const rows = computed(() => {
-  const items = props.snapshot?.items ?? []
-  return (expanded.value ? items : items.slice(0, 1)).map(item => ({ item, segments: stages(item) }))
+  const items = expanded.value ? activeItems.value : activeItems.value.slice(0, 1)
+  return items.map(item => ({ item, segments: stages(item) }))
 })
 </script>
 
@@ -76,19 +79,19 @@ const rows = computed(() => {
       <span
         v-else-if="snapshot"
         class="text-gray-500"
-      >{{ snapshot.active }} 个进行中{{ paused ? ' · 已暂停刷新' : '' }}</span>
+      >{{ activeItems.length }} 个进行中{{ paused ? ' · 已暂停刷新' : '' }}</span>
       <span
         v-else
         class="text-gray-500"
       >{{ paused ? '已暂停刷新' : '正在加载…' }}</span>
       <button
-        v-if="snapshot && snapshot.items.length > 1"
+        v-if="activeItems.length > 1"
         type="button"
         :aria-expanded="expanded"
         class="ml-auto inline-flex items-center gap-1 text-brand-700 hover:text-brand-900 cursor-pointer"
         @click="expanded = !expanded"
       >
-        {{ expanded ? '收起' : `查看全部 ${snapshot.items.length} 条` }}
+        {{ expanded ? '收起' : `查看进行中（${activeItems.length}）` }}
         <ChevronDown
           class="h-3.5 w-3.5"
           :class="{ 'rotate-180': expanded }"
@@ -99,16 +102,20 @@ const rows = computed(() => {
       <article
         v-for="{ item, segments } in rows"
         :key="item.id"
-        class="space-y-2 border-t border-gray-100 px-4 py-3 tabular-nums"
+        class="space-y-3 border-t border-gray-100 bg-slate-950/15 px-4 py-3.5 tabular-nums"
       >
         <div class="flex items-center flex-wrap gap-x-3 gap-y-1 text-gray-500">
           <Badge
-            :variant="colors[item.status]"
+            variant="blue"
             size="sm"
           >
-            {{ item.status === 'active' ? phases[item.phase] : outcomes[item.status] }}
+            <span
+              class="mr-1.5 size-1.5 rounded-full bg-current shadow-[0_0_7px_currentColor]"
+              :class="{ 'animate-pulse': !paused && !failed }"
+            />
+            {{ phases[item.phase] }}
           </Badge>
-          <strong class="break-all text-gray-900">{{ item.model }}</strong>
+          <strong class="break-all font-mono text-[13px] text-gray-900">{{ item.model }}</strong>
           <span>{{ item.stream ? '流式' : '非流式' }}</span>
           <span
             v-if="item.delivery_status || item.detached"
@@ -126,7 +133,7 @@ const rows = computed(() => {
             </template>
           </span>
           <button
-            v-if="item.status === 'active' && item.detached && (!item.delivery_status || item.delivery_status === 'receiving')"
+            v-if="item.detached && (!item.delivery_status || item.delivery_status === 'receiving')"
             type="button"
             class="rounded-md px-2 py-1 text-red-700 bg-red-50 hover:bg-red-100 cursor-pointer"
             @click="emit('cancel', item.id)"
@@ -135,43 +142,60 @@ const rows = computed(() => {
           </button>
           <span v-if="item.attempts > 1">重试 {{ item.attempts - 1 }} 次</span>
           <time :datetime="item.started_at">{{ formatDate(item.started_at, { withSeconds: true }) }}</time>
-          <strong class="ml-auto text-gray-800">{{ duration(item.elapsed_ms) }}</strong>
+          <strong
+            class="ml-auto font-mono text-base text-gray-900"
+            :title="formatPreciseDuration(item.elapsed_ms)"
+          >{{ formatDurationMs(item.elapsed_ms) }}</strong>
         </div>
         <div
-          v-if="segments.length"
-          class="flex h-1.5 gap-px overflow-hidden rounded-full"
+          class="flex h-1.5 gap-px overflow-hidden rounded-full bg-gray-100"
           aria-hidden="true"
+          title="已用时间分布"
         >
           <span
-            v-for="stage in segments"
-            :key="stage.label"
-            :class="stage.color"
-            :style="{ flexGrow: stage.ms }"
+            v-for="stage in segments.filter(stage => stage.ms != null && stage.ms > 0)"
+            :key="stage.key"
+            class="min-w-0.5 bg-current"
+            :class="stage.tone"
+            :style="{ flexGrow: stage.ms ?? 0 }"
           />
         </div>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-gray-600">
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-gray-500">
           <span
             v-for="stage in segments"
-            :key="stage.label"
+            :key="stage.key"
             class="inline-flex items-center gap-1.5"
+            :aria-current="stage.key === item.phase ? 'step' : undefined"
+            :class="{ 'font-semibold text-gray-900': stage.key === item.phase }"
+            :title="stage.ms == null ? '尚无计时' : formatPreciseDuration(stage.ms)"
           >
             <span
-              class="h-2 w-2 rounded-sm"
-              :class="stage.color"
+              class="size-2 rounded-full border border-current"
+              :class="[
+                stage.ms != null ? [stage.tone, 'bg-current'] : 'text-gray-300',
+                stage.key === item.phase && !paused && !failed && 'stage-glow',
+              ]"
             />
-            {{ stage.label }} {{ duration(stage.ms) }}
+            {{ stage.label }}
+            <span
+              v-if="stage.ms != null"
+              class="font-mono"
+              :class="stage.tone"
+            >{{ formatDurationMs(stage.ms) }}</span>
           </span>
-          <span v-if="item.first_token_kind === 'thinking' && item.first_token_ms !== null">
-            思考首包 {{ duration(item.first_token_ms) }}
-          </span>
-          <span v-if="item.stream && item.first_body_ms !== null">
-            正文首字 {{ duration(item.first_body_ms) }}
-          </span>
-          <span v-if="item.output_tokens !== null">
+          <span
+            v-if="item.first_token_kind === 'thinking' && item.first_token_ms != null"
+            :title="formatPreciseDuration(item.first_token_ms)"
+          >思考首包 {{ formatDurationMs(item.first_token_ms) }}</span>
+          <span
+            v-if="item.stream && item.first_body_ms != null"
+            :title="formatPreciseDuration(item.first_body_ms)"
+          >正文首字 {{ formatDurationMs(item.first_body_ms) }}</span>
+          <span v-if="item.output_tokens != null">
             {{ item.output_tokens.toLocaleString() }} tokens
           </span>
           <span
-            v-if="item.tokens_per_second !== null"
+            v-if="item.tokens_per_second != null"
             title="从本次发往上游到生成完成的平均速率，含等待和思考"
           >均速 {{ item.tokens_per_second.toFixed(1) }} tok/s</span>
           <span
@@ -188,16 +212,7 @@ const rows = computed(() => {
             <CallRequestDetails
               :details="item"
               :request-id="item.request_id || item.id"
-            >
-              <button
-                v-if="item.request_id && item.status !== 'active'"
-                type="button"
-                class="text-brand-700 hover:text-brand-900 cursor-pointer"
-                @click="emit('find', item.request_id)"
-              >
-                查看历史
-              </button>
-            </CallRequestDetails>
+            />
             <div
               v-if="item.delivery_reason || item.replay_count"
               class="flex flex-wrap gap-x-3 gap-y-1 text-gray-600"
@@ -214,3 +229,11 @@ const rows = computed(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.stage-glow { animation: stage-pulse 1.8s ease-in-out infinite; }
+@keyframes stage-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 12%, transparent); }
+  50% { box-shadow: 0 0 12px currentColor, 0 0 0 4px color-mix(in srgb, currentColor 22%, transparent); }
+}
+</style>

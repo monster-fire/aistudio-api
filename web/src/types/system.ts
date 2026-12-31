@@ -30,6 +30,24 @@ export interface UpdateLoggingConfigResponse {
 export interface HealthCheckResponse {
   status: string
 }
+
+export interface RuntimeLogEntry {
+  id: number
+  timestamp: string
+  level: string
+  logger: string
+  message: string
+}
+
+export interface RuntimeLogsResponse {
+  items: RuntimeLogEntry[]
+  stream_id: string
+  cursor: number
+  capacity: number
+  level: string
+  reset: boolean
+}
+
 export interface ApiKeyItem {
   name: string
   key: string
@@ -121,6 +139,10 @@ export interface CallRecordItem extends RequestDetails {
   stream: boolean
   duration_ms: number
   ttft_ms?: number | null
+  preparation_ms?: number | null
+  wait_ms?: number | null
+  thinking_ms?: number | null
+  output_ms?: number | null
   prompt_tokens: number
   completion_tokens: number
   reasoning_tokens: number
@@ -160,6 +182,7 @@ export interface CallRecordsResponse {
 }
 
 export interface CallRecordsQuery {
+  since?: string
   limit?: number
   offset?: number
   status?: string

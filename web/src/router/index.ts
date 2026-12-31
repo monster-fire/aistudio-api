@@ -4,6 +4,7 @@ const LoginView = () => import('@/views/LoginView.vue')
 const DashboardView = () => import('@/views/DashboardView.vue')
 const AccountsView = () => import('@/views/AccountsView.vue')
 const CallLogsView = () => import('@/views/CallLogsView.vue')
+const RuntimeLogsView = () => import('@/views/RuntimeLogsView.vue')
 const SettingsView = () => import('@/views/SettingsView.vue')
 
 const routes: RouteRecordRaw[] = [
@@ -30,6 +31,12 @@ const routes: RouteRecordRaw[] = [
     name: 'logs',
     component: CallLogsView,
     meta: { title: '调用记录' },
+  },
+  {
+    path: '/runtime-logs',
+    name: 'runtime-logs',
+    component: RuntimeLogsView,
+    meta: { title: '运行日志' },
   },
   {
     path: '/settings',

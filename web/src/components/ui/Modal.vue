@@ -69,7 +69,7 @@ const widthClasses: Record<string, string> = {
     >
       <div
         v-if="modelValue"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 backdrop-blur-sm overflow-y-auto"
+        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm overflow-y-auto"
         @click.self="closeModal"
       >
         <Transition
@@ -82,8 +82,11 @@ const widthClasses: Record<string, string> = {
         >
           <div
             v-if="modelValue"
+            role="dialog"
+            aria-modal="true"
+            :aria-label="title"
             :class="[
-              'w-full bg-white rounded-2xl shadow-xl border border-gray-100 flex flex-col overflow-hidden my-8',
+              'glass-panel w-full flex flex-col overflow-hidden my-8',
               widthClasses[maxWidth] || 'max-w-md',
             ]"
           >
@@ -94,6 +97,7 @@ const widthClasses: Record<string, string> = {
               </h3>
               <button
                 type="button"
+                aria-label="关闭"
                 class="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
                 @click="closeModal"
               >

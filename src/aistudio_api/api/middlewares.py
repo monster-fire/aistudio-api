@@ -78,6 +78,9 @@ async def logging_and_dump_middleware(request: Request, call_next):
     """统一请求生命周期日志与请求转储 (DEBUG) 中间件。"""
     start_time = time.perf_counter()
     path = request.url.path
+    # Polling the log viewer must not log itself or dump the log history.
+    if path.rstrip("/") == "/api/runtime-logs":
+        return await call_next(request)
     log_path = safe_log_path(path)
     is_static = path.startswith(("/static", "/assets")) or path in ("/favicon.ico",)
     console_dump = is_dump_requests_enabled() and not is_static

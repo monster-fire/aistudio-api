@@ -27,14 +27,14 @@ const emit = defineEmits<{
   <div class="bg-white border border-gray-200/90 rounded-2xl p-4 shadow-2xs space-y-4">
     <!-- Rule Header -->
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
         <span class="w-5 h-5 rounded-md bg-gray-100 text-gray-700 font-mono text-[11px] font-bold flex items-center justify-center">
           {{ index + 1 }}
         </span>
         <input
           type="text"
           :value="ruleKey"
-          class="px-2.5 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-mono font-bold text-gray-900 outline-none focus:bg-white focus:border-brand-500"
+          class="min-w-0 flex-1 basis-36 px-2.5 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-mono font-bold text-gray-900 outline-none focus:bg-white focus:border-brand-500"
           title="修改规则名称"
           @change="emit('rename', ($event.target as HTMLInputElement).value)"
         >

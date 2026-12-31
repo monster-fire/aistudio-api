@@ -12,7 +12,7 @@ import AccountGroupTabs from '@/components/accounts/AccountGroupTabs.vue'
 import SavePresetSnapshotModal from '@/components/accounts/SavePresetSnapshotModal.vue'
 import CookieImportModal from '@/components/modals/CookieImportModal.vue'
 import EditAccountModal from '@/components/modals/EditAccountModal.vue'
-import { Plus, RotateCcw, ArrowRightLeft } from 'lucide-vue-next'
+import { Plus, RotateCcw, ArrowRightLeft, Users } from 'lucide-vue-next'
 
 const accountsStore = useAccountsStore()
 const systemStore = useSystemStore()
@@ -92,14 +92,13 @@ async function handleDeletePreset(presetId: string, name: string) {
 <template>
   <div class="space-y-5">
     <!-- Top Action Bar -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div class="flex items-center gap-3">
-        <h2 class="text-xl font-bold text-gray-900 tracking-tight">
-          账号管理
-        </h2>
-      </div>
+    <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+      <span class="flex items-center gap-2 text-sm font-medium text-gray-600">
+        <Users class="size-4 text-brand-500" />
+        已启用 {{ enabledCount }} 个账号
+      </span>
 
-      <div class="flex items-center gap-2 flex-wrap">
+      <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
         <Button
           variant="outline"
           size="md"

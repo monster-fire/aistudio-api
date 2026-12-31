@@ -2,10 +2,24 @@ import { ref, shallowRef, computed, watch, onUnmounted } from 'vue'
 import { systemApi } from '@/api/system.ts'
 import type { CallActivitySnapshot, CallRecordsResponse, ReplayUpdate } from '@/types/system.ts'
 import { useConfirm } from '@/composables/useConfirm.ts'
+import { usePageRefresh } from '@/composables/usePageRefresh.ts'
 import { usePolling } from '@/composables/usePolling.ts'
 import { useToastStore } from '@/stores/toast.ts'
 
-export type CallRecordStatusFilter = 'all' | 'success' | 'rate_limited' | 'error'
+export type CallRecordStatusFilter = 'all' | 'success' | 'rate_limited' | 'error' | 'timeout' | 'retried'
+export type CallRecordTimeRange = 'all' | '15m' | '1h' | 'today' | '24h'
+
+const maskStorageKey = 'aistudio_call_logs_mask_emails'
+const rangeMinutes = { '15m': 15, '1h': 60, '24h': 1440 }
+
+// 在每次请求时重算滚动区间。「今天」取本地零点，跨夏令时也不依赖固定时差。
+function rangeStart(range: CallRecordTimeRange) {
+  if (range === 'all') return undefined
+  const start = new Date()
+  if (range === 'today') start.setHours(0, 0, 0, 0)
+  else start.setTime(start.getTime() - rangeMinutes[range] * 60_000)
+  return start.toISOString()
+}
 
 export function useCallRecords(pageSize = 50) {
   const toast = useToastStore()
@@ -15,6 +29,16 @@ export function useCallRecords(pageSize = 50) {
   const clearing = ref(false)
   const autoRefresh = ref(true)
   const statusFilter = ref<CallRecordStatusFilter>('all')
+  const timeRange = ref<CallRecordTimeRange>('all')
+  const maskEmails = ref(false)
+  try {
+    maskEmails.value = localStorage.getItem(maskStorageKey) === 'true'
+  } catch { /* 隐私模式下使用页面内设置 */ }
+  watch(maskEmails, enabled => {
+    try {
+      localStorage.setItem(maskStorageKey, String(enabled))
+    } catch { /* 存储不可用时仍允许切换 */ }
+  })
   const modelFilter = ref('')
   const accountFilter = ref('')
   const searchQuery = ref('')
@@ -66,6 +90,7 @@ export function useCallRecords(pageSize = 50) {
           limit: pageSize,
           offset,
           status: statusFilter.value,
+          since: rangeStart(timeRange.value),
           model: modelFilter.value || undefined,
           account_id: accountFilter.value || undefined,
           search: searchQuery.value.trim() || undefined,
@@ -73,6 +98,12 @@ export function useCallRecords(pageSize = 50) {
         { signal: controller.signal },
       )
       if (seq !== fetchSeq) return
+      // 滚动时间窗口内的记录可能在翻页后过期。
+      if (offset > 0 && offset >= res.total) {
+        currentPage.value = Math.max(1, Math.ceil(res.total / pageSize))
+        await fetchRecords()
+        return
+      }
       data.value = res
     } catch (err: unknown) {
       if (seq !== fetchSeq) return
@@ -90,7 +121,7 @@ export function useCallRecords(pageSize = 50) {
     if (
       !(await confirm({
         title: '清空调用记录',
-        message: '确定要清空所有已保存的 API 调用历史记录吗？此操作不可恢复。',
+        message: '将删除所有已保存的 API 调用记录，包括当前筛选范围以外的记录。此操作不可恢复。',
         confirmText: '清空记录',
         variant: 'danger',
       }))
@@ -126,7 +157,7 @@ export function useCallRecords(pageSize = 50) {
   }
 
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
-  watch([searchQuery, statusFilter, modelFilter, accountFilter], ([query], [previous]) => {
+  watch([searchQuery, statusFilter, timeRange, modelFilter, accountFilter], ([query], [previous]) => {
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
     if (query !== previous) {
       searchDebounceTimer = setTimeout(() => fetchRecords(true), 250)
@@ -134,17 +165,6 @@ export function useCallRecords(pageSize = 50) {
       void fetchRecords(true)
     }
   })
-
-  function findRequest(id: string) {
-    if (searchQuery.value === id && statusFilter.value === 'all' && !modelFilter.value && !accountFilter.value) {
-      void fetchRecords(true)
-      return
-    }
-    statusFilter.value = 'all'
-    modelFilter.value = ''
-    accountFilter.value = ''
-    searchQuery.value = id
-  }
 
   // 进度单独轮询，避免频繁重新查询和渲染整页历史记录。
   const activity = shallowRef<CallActivitySnapshot>()
@@ -245,6 +265,7 @@ export function useCallRecords(pageSize = 50) {
     activityPoll.run()
     return fetchRecords(resetPage)
   }
+  usePageRefresh(() => refreshAll())
 
   watch(autoRefresh, enabled => {
     if (enabled) {
@@ -276,6 +297,8 @@ export function useCallRecords(pageSize = 50) {
     clearing,
     autoRefresh,
     statusFilter,
+    timeRange,
+    maskEmails,
     modelFilter,
     accountFilter,
     searchQuery,
@@ -289,7 +312,6 @@ export function useCallRecords(pageSize = 50) {
     updateReplay,
     clearReplay,
     cancelDetached,
-    findRequest,
     toggleExpand,
     refreshAll,
     handleClear,

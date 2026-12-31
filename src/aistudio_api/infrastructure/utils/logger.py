@@ -26,6 +26,7 @@ from .request_dumper import (
     set_dump_requests,
     set_dump_to_file,
 )
+from .runtime_logs import runtime_logs
 
 _UNIFIED_LOG_FORMAT = "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
 _UNIFIED_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -93,6 +94,7 @@ def set_log_level(level: str | int) -> None:
     # 同步更新已挂载的 handler 级别
     if _root_handler:
         _root_handler.setLevel(numeric_level)
+    runtime_logs.setLevel(numeric_level)
 
     for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logging.getLogger(logger_name).setLevel(numeric_level)
@@ -117,6 +119,9 @@ def setup_logging(level: str | int = "INFO") -> None:
     else:
         _root_handler.setFormatter(formatter)
 
+    # Only collect application and server events, never access URLs or HTTP traces.
+    logging.getLogger("aistudio").addHandler(runtime_logs)
+
     # 将 uvicorn 与 httpx 的日志器也接入统一格式
     for logger_name in (
         "uvicorn",
@@ -129,6 +134,8 @@ def setup_logging(level: str | int = "INFO") -> None:
         lgr.handlers.clear()
         if _root_handler not in lgr.handlers:
             lgr.addHandler(_root_handler)
+        if logger_name in ("uvicorn", "uvicorn.error"):
+            lgr.addHandler(runtime_logs)
         lgr.propagate = False
 
     set_log_level(level)

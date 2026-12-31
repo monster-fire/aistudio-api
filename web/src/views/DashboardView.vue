@@ -63,8 +63,9 @@ usePolling(loadData, 10000)
 <template>
   <div class="space-y-6">
     <!-- Stat Cards Grid -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div class="grid grid-cols-2 lg:grid-cols-3 gap-3 xl:gap-4">
       <StatCard
+        class="col-span-2 sm:col-span-1"
         label="当前激活账号"
         :value="activeAccountDisplay"
         :sub-value="activeAccountTierDisplay"
@@ -76,6 +77,8 @@ usePolling(loadData, 10000)
       </StatCard>
 
       <StatCard
+        class="col-span-2 sm:col-span-1"
+        accent="mint"
         label="可用账号"
         :value="`${availableAccountsCount} / ${totalAccountsCount}`"
         color="default"
@@ -86,6 +89,7 @@ usePolling(loadData, 10000)
       </StatCard>
 
       <StatCard
+        accent="violet"
         label="总请求数"
         :value="systemStore.totalRequests"
         :sub-value="`成功 ${systemStore.totalSuccess}`"
@@ -97,6 +101,7 @@ usePolling(loadData, 10000)
       </StatCard>
 
       <StatCard
+        accent="pink"
         label="429 配额耗尽"
         :value="systemStore.totalRateLimited"
         :color="systemStore.totalRateLimited > 0 ? 'amber' : 'default'"
@@ -117,6 +122,7 @@ usePolling(loadData, 10000)
       </StatCard>
 
       <StatCard
+        accent="mint"
         label="缓存 Tokens"
         :value="cachedTokensDisplay"
         color="default"

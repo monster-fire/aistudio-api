@@ -23,7 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const filterOptions: Array<{ key: AccountStatusFilter; label: string; activeClass: string }> = [
-  { key: 'all', label: '全部', activeClass: 'bg-white text-gray-900 font-semibold shadow-2xs' },
+  { key: 'all', label: '全部', activeClass: 'bg-brand-50 text-brand-600 font-semibold shadow-2xs' },
   { key: 'ready', label: '就绪', activeClass: 'bg-white text-emerald-700 font-semibold shadow-2xs' },
   { key: 'limited', label: '配额耗尽', activeClass: 'bg-white text-amber-700 font-semibold shadow-2xs' },
   { key: 'expired', label: '登录态失效', activeClass: 'bg-white text-rose-700 font-semibold shadow-2xs' },
@@ -31,19 +31,19 @@ const filterOptions: Array<{ key: AccountStatusFilter; label: string; activeClas
 </script>
 
 <template>
-  <div class="px-6 py-4 border-b border-gray-100 flex flex-col gap-3 bg-gray-50/40">
+  <div class="px-3 sm:px-6 py-4 border-b border-gray-100 flex flex-col gap-3 bg-gray-50/40">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex items-center gap-2">
         <Users class="w-4 h-4 text-brand-600" />
         <h3 class="font-semibold text-gray-900 text-sm">
           已配置账号
         </h3>
-        <span class="text-xs font-mono text-gray-500 bg-white border border-gray-200 px-2.5 py-0.5 rounded-full ml-1">
+        <span class="text-xs font-mono text-cyan-200 bg-cyan-400/10 border border-cyan-400/25 px-2.5 py-0.5 rounded-full ml-1">
           {{ groupCount }} 组会话 · {{ accountCount }} 个账号
         </span>
       </div>
 
-      <div class="flex items-center gap-2 flex-wrap">
+      <div class="flex items-center gap-1 sm:gap-2 flex-wrap">
         <button
           type="button"
           class="px-2.5 py-1 text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer flex items-center gap-1"

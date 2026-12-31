@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { Menu, Key, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth.ts'
+import { useRoute } from 'vue-router'
+
+const route = useRoute()
+const sectionNames: Record<string, string> = {
+  dashboard: 'OVERVIEW',
+  accounts: 'ACCOUNTS',
+  logs: 'REQUEST LOGS',
+  'runtime-logs': 'RUNTIME LOGS',
+  settings: 'SETTINGS',
+}
 
 defineProps<{
   title: string
@@ -17,18 +27,26 @@ const authStore = useAuthStore()
 </script>
 
 <template>
-  <header class="h-16 bg-white/80 backdrop-blur-md border-b border-gray-200/80 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+  <header class="h-16 bg-[#0b1126]/70 backdrop-blur-xl border-b border-gray-200/50 px-3 sm:px-5 xl:px-7 flex items-center justify-between sticky top-0 z-30">
     <div class="flex items-center gap-3">
       <button
         type="button"
+        aria-label="打开导航"
         class="lg:hidden p-2 rounded-xl text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer"
         @click="emit('toggleSidebar')"
       >
         <Menu class="w-5 h-5" />
       </button>
-      <h1 class="text-base sm:text-lg font-bold text-gray-900 tracking-tight">
+      <span
+        class="hidden h-[18px] w-2.5 -skew-x-[22deg] border-x-[3px] border-l-cyan-300 border-r-violet-400 lg:block"
+        aria-hidden="true"
+      />
+      <h1 class="text-base font-bold tracking-wide text-gray-900 sm:text-[19px]">
         {{ title }}
       </h1>
+      <span class="hidden border-l border-gray-200 pl-3 font-mono text-[11px] tracking-[.17em] text-gray-400 sm:block">
+        {{ sectionNames[String(route.name)] }}
+      </span>
     </div>
 
     <div class="flex items-center gap-2 sm:gap-3">
@@ -53,7 +71,7 @@ const authStore = useAuthStore()
       <button
         type="button"
         :disabled="refreshing"
-        class="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-xl transition-all cursor-pointer disabled:opacity-50"
+        class="rounded-lg border border-gray-200/80 bg-gray-100/50 p-2 text-gray-600 transition-colors hover:border-brand-300 hover:text-brand-600 disabled:opacity-50"
         title="刷新数据"
         @click="emit('refresh')"
       >

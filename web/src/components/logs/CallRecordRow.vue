@@ -1,266 +1,272 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { CallRecordItem } from '@/types/system.ts'
+import { computed, useId } from 'vue'
+import { AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2, ChevronRight, Copy, XCircle } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
-import CallRequestDetails from './CallRequestDetails.vue'
+import { useClipboard } from '@/composables/useClipboard.ts'
+import type { CallRecordItem } from '@/types/system.ts'
 import {
-  formatCooldown,
-  formatDate,
-  formatDurationMs,
-  formatRateLimitTag,
+  formatCooldown, formatDate, formatDurationMs, formatPreciseDuration,
+  formatRateLimitTag, maskEmail, waitTone,
 } from '@/utils/format.ts'
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  XCircle,
-} from 'lucide-vue-next'
+import CallRecordMetrics from './CallRecordMetrics.vue'
+import CallRequestDetails from './CallRequestDetails.vue'
+import { summaryLabel } from './callRecordPresentation.ts'
 
 const props = defineProps<{
   record: CallRecordItem
   expanded: boolean
+  maskEmails: boolean
 }>()
 
-// completion 已包含思考，缓存与工具用量单列，均不重复计入构成条。
-const tokenSegments = computed(() => {
-  const { prompt_tokens, completion_tokens, reasoning_tokens } = props.record
-  const reasoning = reasoning_tokens || 0
-  const segments = [
-    { label: '输入', count: prompt_tokens, color: 'bg-blue-500' },
-    { label: '正文', count: Math.max(0, completion_tokens - reasoning), color: 'bg-emerald-500' },
-    { label: '思考', count: reasoning, color: 'bg-violet-500' },
-  ].filter(segment => segment.count > 0)
-  const total = segments.reduce((sum, segment) => sum + segment.count, 0)
-  return segments.map(segment => ({ ...segment, percent: (100 * segment.count / total).toFixed(1) }))
+const emit = defineEmits<{ toggle: [] }>()
+const detailsId = useId()
+const { copy, copied } = useClipboard()
+
+// 同一份显示数据供正文、悬浮提示与复制操作使用，原始记录不变。
+const row = computed(() => {
+  const rec = props.record
+  if (!props.maskEmails) return rec
+  return {
+    ...rec,
+    account_name: maskEmail(rec.account_name || ''),
+    account_id: maskEmail(rec.account_id || ''),
+    auth_user: maskEmail(rec.auth_user || ''),
+    tier: maskEmail(rec.tier || ''),
+    model: maskEmail(rec.model),
+    endpoint: maskEmail(rec.endpoint),
+    error_message: maskEmail(rec.error_message || ''),
+    finish_reason: rec.finish_reason && maskEmail(rec.finish_reason),
+    request_id: rec.request_id && maskEmail(rec.request_id),
+    attempt_details: rec.attempt_details?.map(attempt => ({
+      ...attempt,
+      reason: attempt.reason && maskEmail(attempt.reason),
+    })),
+  }
 })
 
-const emit = defineEmits<{
-  toggle: []
-}>()
-
-function statusLabel(rec: CallRecordItem): string {
-  if (rec.status === 'success') return `成功 ${rec.http_status}`
-  if (rec.status === 'rate_limited') {
-    const dimTag = formatRateLimitTag(rec.dimension, rec.limit_unit)
-    const dimPrefix = dimTag ? `429 ${dimTag}` : '429'
-    return rec.cooldown_seconds
-      ? `${dimPrefix} (${formatCooldown(rec.cooldown_seconds)})`
-      : `${dimPrefix} 限流`
-  }
-  return `错误 ${rec.http_status}`
-}
+const succeeded = computed(() => row.value.status === 'success')
+const limited = computed(() => row.value.status === 'rate_limited' || row.value.http_status === 429)
+const statusLabel = computed(() => succeeded.value ? '成功' : limited.value ? '限流' : '错误')
+const summaryColor = computed(() => {
+  if (limited.value) return 'text-amber-300'
+  if (!succeeded.value) return 'text-rose-300'
+  if (row.value.finish_reason && row.value.finish_reason !== 'STOP') return 'text-amber-300'
+  return 'text-emerald-300'
+})
+const startedAt = computed(() => {
+  const end = Date.parse(row.value.timestamp)
+  if (!Number.isFinite(end) || row.value.duration_ms <= 0) return null
+  return new Date(end - row.value.duration_ms)
+})
 </script>
 
 <template>
   <tr
-    class="hover:bg-gray-50/80 transition-colors cursor-pointer"
-    :class="{
-      'bg-rose-50/30': record.status === 'rate_limited' || record.status === 'error',
-    }"
+    class="cursor-pointer font-sans tabular-nums transition-colors hover:bg-cyan-400/5"
+    :class="{ 'bg-cyan-400/5': expanded }"
     @click="emit('toggle')"
   >
-    <td class="py-3 px-1 md:px-3 text-center text-gray-400">
+    <td class="px-1 py-2.5 text-center md:pl-2">
       <button
         type="button"
         :aria-expanded="expanded"
+        :aria-controls="expanded ? detailsId : undefined"
         :aria-label="expanded ? '收起调用详情' : '展开调用详情'"
-        class="cursor-pointer"
+        class="inline-flex size-6 cursor-pointer items-center justify-center rounded-md hover:bg-cyan-400/10"
+        :class="expanded ? 'text-cyan-300' : 'text-gray-500'"
       >
-        <ChevronDown
-          v-if="expanded"
-          class="w-3.5 h-3.5 inline"
-        />
         <ChevronRight
-          v-else
-          class="w-3.5 h-3.5 inline"
+          class="size-3.5 transition-transform"
+          :class="{ 'rotate-90': expanded }"
         />
       </button>
     </td>
-    <td class="hidden md:table-cell py-3 px-3 text-gray-600 whitespace-nowrap">
-      {{ formatDate(record.timestamp, { withSeconds: true }) }}
+    <td class="hidden px-3 py-2.5 text-gray-500 md:table-cell">
+      <time
+        class="block max-w-18 font-mono leading-5"
+        :datetime="row.timestamp"
+        :title="row.timestamp"
+      >{{ formatDate(row.timestamp, { withSeconds: true }) }}</time>
     </td>
-    <td class="py-3 px-1 md:px-3 md:whitespace-nowrap">
+    <td class="px-1 py-2.5 whitespace-nowrap max-md:w-px md:px-3">
       <Badge
-        :variant="record.status === 'success' ? 'green' : record.status === 'rate_limited' ? 'amber' : 'red'"
+        :variant="succeeded ? 'green' : limited ? 'amber' : 'red'"
         size="sm"
       >
-        <span class="inline-flex items-center gap-1">
-          <CheckCircle2
-            v-if="record.status === 'success'"
-            class="w-3 h-3"
-          />
-          <AlertTriangle
-            v-else-if="record.status === 'rate_limited'"
-            class="w-3 h-3"
-          />
-          <XCircle
-            v-else
-            class="w-3 h-3"
-          />
-          <span>{{ statusLabel(record) }}</span>
-        </span>
+        <component
+          :is="succeeded ? CheckCircle2 : limited ? AlertTriangle : XCircle"
+          class="mr-1 hidden size-3 sm:block"
+        />
+        {{ statusLabel }} {{ row.http_status }}
       </Badge>
-    </td>
-    <td class="py-3 px-1 md:px-3 max-md:break-all">
-      <div class="md:hidden text-[10px] text-gray-500">
-        {{ formatDate(record.timestamp, { withSeconds: true }) }}
-      </div>
-      <div class="font-semibold text-gray-900">
-        {{ record.model || '-' }}
-      </div>
-      <div class="text-[10px] text-gray-400">
-        {{ record.endpoint }}{{ record.stream ? ' · SSE' : '' }}
+      <div
+        v-if="row.cooldown_seconds"
+        class="mt-1 text-[11px] text-amber-300"
+      >
+        {{ formatRateLimitTag(row.dimension, row.limit_unit) }} {{ formatCooldown(row.cooldown_seconds) }}
       </div>
     </td>
-    <td class="hidden md:table-cell py-3 px-3">
+    <td class="px-1 py-2.5 md:max-w-0 md:min-w-36 md:px-3">
       <div
-        v-if="record.account_name || record.account_id"
-        class="text-gray-800 font-sans font-medium truncate max-w-[180px]"
-        :title="record.account_id"
+        class="font-mono font-semibold text-gray-900 max-md:[overflow-wrap:anywhere] md:truncate"
+        :title="row.model"
       >
-        {{ record.account_name || record.account_id }}
+        {{ row.model || '—' }}
       </div>
-      <div
-        v-if="record.account_id"
-        class="text-[10px] text-gray-400 flex items-center gap-1.5"
-      >
-        <span v-if="record.auth_user">u/{{ record.auth_user }}</span>
+      <div class="mt-0.5 text-[11px] text-gray-500">
         <span
-          v-if="record.tier"
-          class="px-1 rounded bg-gray-100 text-gray-600"
-        >{{ record.tier }}</span>
+          class="hidden truncate md:block"
+          :title="row.endpoint"
+        >{{ row.endpoint }}{{ row.stream ? ' · SSE' : '' }}</span>
+        <span class="md:hidden">{{ formatDate(row.timestamp, { withSeconds: true }) }}</span>
       </div>
+    </td>
+    <td class="hidden min-w-28 max-w-0 px-3 py-2.5 md:table-cell">
+      <div
+        class="truncate text-gray-800"
+        :title="row.account_name || row.account_id"
+      >
+        {{ row.account_name || row.account_id || '—' }}
+      </div>
+      <div class="mt-0.5 flex items-center gap-2 text-[11px] text-gray-500">
+        <span v-if="row.auth_user">u/{{ row.auth_user }}</span>
+        <span
+          v-if="row.tier"
+          class="truncate text-violet-300"
+        >{{ row.tier }}</span>
+      </div>
+    </td>
+    <td class="hidden px-3 py-2.5 text-right font-mono leading-5 whitespace-nowrap md:table-cell">
+      <template v-if="row.total_tokens || row.prompt_tokens || row.completion_tokens">
+        <div title="输入 Token">
+          <ArrowUp class="inline size-3 text-cyan-300" />
+          <span class="sr-only">输入</span> {{ row.prompt_tokens.toLocaleString() }}
+        </div>
+        <div title="输出 Token（含思考）">
+          <ArrowDown class="inline size-3 text-emerald-300" />
+          <span class="sr-only">输出</span> {{ row.completion_tokens.toLocaleString() }}
+        </div>
+      </template>
       <span
         v-else
-        class="text-gray-400"
-      >-</span>
-    </td>
-    <td class="hidden md:table-cell py-3 px-3 text-right whitespace-nowrap text-gray-700">
-      <span v-if="record.total_tokens > 0">
-        {{ record.prompt_tokens.toLocaleString() }} / {{ record.completion_tokens.toLocaleString() }}
-      </span>
-      <span
-        v-else
-        class="text-gray-400"
-      >-</span>
-    </td>
-    <td class="py-3 px-2 md:px-3 text-right whitespace-nowrap text-gray-600">
-      <div>{{ formatDurationMs(record.duration_ms) }}</div>
-      <div
-        v-if="record.ttft_ms"
-        class="text-[10px] text-gray-400"
-      >
-        TTFT {{ formatDurationMs(record.ttft_ms) }}
-      </div>
-    </td>
-    <td class="hidden md:table-cell py-3 px-4 max-w-[260px]">
-      <div
-        v-if="record.error_message"
-        class="text-rose-700 truncate font-sans"
-        :title="record.error_message"
-      >
-        {{ record.error_message }}
-      </div>
-      <div
-        v-else-if="record.finish_reason"
         class="text-gray-500"
+      >—</span>
+    </td>
+    <td class="px-2 py-2.5 text-right leading-4.5 whitespace-nowrap max-md:w-px md:px-3">
+      <div
+        class="font-semibold text-gray-900"
+        :title="formatPreciseDuration(row.duration_ms)"
       >
-        {{ record.finish_reason }}
+        {{ formatDurationMs(row.duration_ms) }}
       </div>
-      <span
-        v-else
-        class="text-gray-400"
-      >-</span>
+      <div
+        v-if="row.ttft_ms != null || row.wait_ms != null"
+        :class="waitTone(row.ttft_ms ?? row.wait_ms)"
+        :title="formatPreciseDuration(row.ttft_ms ?? row.wait_ms)"
+      >
+        {{ row.ttft_ms != null ? '首包' : '等待' }} {{ formatDurationMs(row.ttft_ms ?? row.wait_ms) }}
+      </div>
+      <div
+        v-if="row.output_ms != null"
+        class="text-gray-500"
+        :title="formatPreciseDuration(row.output_ms)"
+      >
+        输出 {{ formatDurationMs(row.output_ms) }}
+      </div>
+    </td>
+    <td class="hidden min-w-28 max-w-0 px-3 py-2.5 md:table-cell">
+      <div
+        class="truncate font-medium"
+        :class="summaryColor"
+        :title="row.finish_reason || undefined"
+      >
+        {{ summaryLabel(row) }}
+      </div>
+      <div
+        v-if="row.error_message"
+        class="mt-0.5 truncate text-[11px] text-gray-500"
+      >
+        {{ row.error_message }}
+      </div>
     </td>
   </tr>
 
-  <!-- Expanded Detail Row -->
   <tr
     v-if="expanded"
-    class="bg-gray-50/70"
+    class="bg-slate-950/30 font-sans"
   >
     <td
+      :id="detailsId"
       colspan="8"
-      class="px-2 md:px-6 py-3"
+      class="px-3 py-4 md:px-6"
     >
-      <div class="bg-white rounded-xl border border-gray-200 p-3.5 text-xs space-y-2">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-[11px] break-all">
+      <CallRequestDetails
+        :details="row"
+        :request-id="row.request_id || row.id"
+      >
+        <dl class="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-4 [&_dd]:mt-1 [&_dd]:break-all [&_dd]:text-gray-900 [&_dt]:text-gray-500">
           <div>
-            <span class="text-gray-400 block">记录 ID</span>
-            <span class="text-gray-800">{{ record.id }}</span>
+            <dt>记录 ID</dt>
+            <dd class="font-mono">
+              {{ row.id }}
+            </dd>
           </div>
           <div>
-            <span class="text-gray-400 block">账号 ID</span>
-            <span class="text-gray-800">{{ record.account_id || '-' }}</span>
-            <span class="md:hidden block text-gray-500">{{ record.account_name }}</span>
+            <dt>账号 ID</dt>
+            <dd class="font-mono">
+              {{ row.account_id || '—' }}
+            </dd>
           </div>
           <div>
-            <span class="text-gray-400 block">Tokens（输入 / 输出）</span>
-            <span class="text-gray-800">{{ record.prompt_tokens.toLocaleString() }} / {{ record.completion_tokens.toLocaleString() }}</span>
-            <span
-              v-if="record.generation_tokens_per_second != null"
-              class="block text-gray-600"
-            >生成速率 {{ record.generation_tokens_per_second.toFixed(1) }} tok/s</span>
+            <dt title="按本条记录的结束时间和总耗时推算">
+              开始时间
+            </dt>
+            <dd>{{ formatDate(startedAt, { withSeconds: true }) }}</dd>
           </div>
           <div>
-            <span class="text-gray-400 block">限流策略 / 冷却</span>
-            <span class="text-gray-800">
-              <template v-if="record.cooldown_seconds">
-                禁用 {{ formatCooldown(record.cooldown_seconds) }} ({{ record.cooldown_seconds }}s)
-                <span v-if="record.limit_unit"> · {{ record.limit_unit }}</span>
-                <span v-if="record.limit_value !== null && record.limit_value !== undefined"> (limit={{ record.limit_value }})</span>
-              </template>
-              <template v-else>
-                -
-              </template>
-            </span>
+            <dt>结束时间</dt>
+            <dd>{{ formatDate(row.timestamp, { withSeconds: true }) }}</dd>
           </div>
-        </div>
-
-        <div
-          v-if="tokenSegments.length"
-          class="space-y-1.5 py-1"
-        >
-          <div
-            class="flex h-1.5 gap-px overflow-hidden rounded-full"
-            aria-hidden="true"
+        </dl>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 break-all">
+          <span>{{ row.account_name || '—' }} {{ row.tier }}</span>
+          <span>{{ row.endpoint }}{{ row.stream ? ' · SSE' : '' }}</span>
+          <span
+            v-if="!succeeded"
+            :class="summaryColor"
+          >{{ summaryLabel(row) }} · HTTP {{ row.http_status }}</span>
+          <span
+            v-if="limited"
+            class="text-amber-300"
           >
-            <span
-              v-for="segment in tokenSegments"
-              :key="segment.label"
-              :class="segment.color"
-              :style="{ flexGrow: segment.count }"
-            />
-          </div>
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-gray-600 font-sans tabular-nums">
-            <span
-              v-for="segment in tokenSegments"
-              :key="segment.label"
-              class="inline-flex items-center gap-1.5"
-            >
-              <span
-                class="h-2 w-2 rounded-sm"
-                :class="segment.color"
-              />
-              {{ segment.label }} {{ segment.count.toLocaleString() }} ({{ segment.percent }}%)
-            </span>
-            <span v-if="record.cached_tokens">缓存命中 {{ record.cached_tokens.toLocaleString() }}</span>
-          </div>
+            {{ formatRateLimitTag(row.dimension, row.limit_unit) }}
+            <template v-if="row.limit_value != null">上限 {{ row.limit_value }}</template>
+            <template v-if="row.cooldown_seconds"> · 冷却 {{ formatCooldown(row.cooldown_seconds) }} ({{ row.cooldown_seconds }}s)</template>
+          </span>
         </div>
-        <CallRequestDetails
-          :details="record"
-          :request-id="record.request_id"
-        />
-
         <div
-          v-if="record.error_message"
-          class="pt-2 border-t border-gray-100"
+          v-if="row.error_message"
+          class="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3"
         >
-          <span class="text-[11px] font-semibold text-rose-700 block mb-1">错误摘要</span>
-          <pre class="text-[11px] text-rose-800 bg-rose-50/60 border border-rose-200/70 rounded-lg p-2.5 whitespace-pre-wrap break-all font-mono">{{ record.error_message }}</pre>
+          <div class="mb-1.5 flex items-center justify-between text-rose-300">
+            <h4 class="font-semibold">
+              错误详情
+            </h4>
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 hover:bg-rose-400/10"
+              @click="copy(row.error_message, 'error', '已复制错误信息')"
+            >
+              <component
+                :is="copied ? Check : Copy"
+                class="size-3.5"
+              />{{ copied ? '已复制' : '复制错误' }}
+            </button>
+          </div>
+          <pre class="font-mono leading-relaxed break-all whitespace-pre-wrap text-gray-800">{{ row.error_message }}</pre>
         </div>
-      </div>
+        <CallRecordMetrics :record="row" />
+      </CallRequestDetails>
     </td>
   </tr>
 </template>
